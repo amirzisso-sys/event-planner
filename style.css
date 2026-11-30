@@ -1,0 +1,45 @@
+:root{--bg:#faf7f4;--card:#fff;--ink:#2b2622;--mute:#8a7f76;--line:#eadfd6;--acc:#b5654a;--acc2:#f3e3da;--hi:#3f8f5f;--mid:#d39b2a;--lo:#b8574f;--r:14px}
+@media (prefers-color-scheme:dark){:root{--bg:#1b1816;--card:#26221f;--ink:#f1ebe5;--mute:#a39990;--line:#3a3430;--acc:#e08a6d;--acc2:#3a2d27;--hi:#5fbf86;--mid:#e5b34d;--lo:#e07d75}}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Arial,sans-serif;padding-bottom:calc(76px + env(safe-area-inset-bottom))}
+header{padding:calc(14px + env(safe-area-inset-top)) 16px 8px}
+h1{margin:0;font-size:20px}
+.sub{color:var(--mute);font-size:13px}
+#status{font-size:12px;color:var(--mute)}
+main{padding:0 14px 20px;max-width:720px;margin:auto}
+.chips{display:flex;gap:8px;overflow-x:auto;padding:6px 0 10px}
+.chip{flex:0 0 auto;border:1px solid var(--line);background:var(--card);border-radius:999px;padding:6px 12px;font-size:14px;color:var(--ink);cursor:pointer}
+.chip.on{background:var(--acc);color:#fff;border-color:var(--acc)}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:8px;margin:6px 0 10px}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:10px}
+.stat b{display:block;font-size:22px}
+.stat span{font-size:12px;color:var(--mute)}
+.row{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:12px;margin-bottom:8px;cursor:pointer}
+.row .top{display:flex;justify-content:space-between;gap:8px;align-items:center}
+.row .name{font-weight:600}
+.row .meta{color:var(--mute);font-size:13px;margin-top:2px}
+.tag{font-size:12px;border-radius:999px;padding:2px 9px;color:#fff;white-space:nowrap}
+.hi{background:var(--hi)}.mid{background:var(--mid)}.lo{background:var(--lo)}.gray{background:var(--mute)}
+.empty{text-align:center;color:var(--mute);padding:28px 0}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--card);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom);z-index:5}
+nav button{flex:1;border:0;background:none;padding:10px 2px;font:inherit;font-size:12px;color:var(--mute);cursor:pointer}
+nav button .i{display:block;font-size:20px}
+nav button.on{color:var(--acc);font-weight:600}
+.fab{position:fixed;left:16px;bottom:calc(84px + env(safe-area-inset-bottom));width:56px;height:56px;border-radius:50%;border:0;background:var(--acc);color:#fff;font-size:30px;box-shadow:0 4px 14px rgba(0,0,0,.25);cursor:pointer;z-index:6}
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:flex-end;justify-content:center;z-index:10}
+.sheet{background:var(--card);width:100%;max-width:560px;border-radius:20px 20px 0 0;padding:16px;max-height:90vh;overflow:auto;padding-bottom:calc(16px + env(safe-area-inset-bottom))}
+.sheet h2{margin:0 0 10px;font-size:18px}
+label{display:block;font-size:13px;color:var(--mute);margin:10px 0 3px}
+input,select,textarea{width:100%;font:inherit;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink)}
+input[type=checkbox]{width:auto;transform:scale(1.4);margin:6px}
+.btns{display:flex;gap:8px;margin-top:16px}
+.btns button{flex:1;padding:12px;border-radius:10px;border:0;font:inherit;cursor:pointer}
+.save{background:var(--acc);color:#fff}.cancel{background:var(--acc2);color:var(--ink)}.del{background:none;color:var(--lo);flex:0 0 auto!important}
+.warn{background:var(--acc2);border-radius:var(--r);padding:12px;margin:10px 0;font-size:14px}
+.bar{height:8px;background:var(--line);border-radius:6px;overflow:hidden;margin-top:6px}.bar i{display:block;height:100%;background:var(--acc)}
+
+#login{position:fixed;inset:0;background:var(--bg);display:flex;align-items:center;justify-content:center;z-index:50;padding:20px}
+#login form{width:100%;max-width:340px;background:var(--card);border:1px solid var(--line);border-radius:20px;padding:22px}
+#login h2{margin:0 0 4px}
+#login .err{color:var(--lo);font-size:14px;min-height:20px;margin-top:8px}
+#logout{background:none;border:0;color:var(--mute);font:inherit;font-size:12px;cursor:pointer;padding:0;margin-inline-start:8px;text-decoration:underline}
