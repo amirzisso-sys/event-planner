@@ -73,3 +73,19 @@ input[type=checkbox]{width:auto;transform:scale(1.4);margin:6px}
 .brk .b{height:6px;background:var(--line);border-radius:4px;overflow:hidden;margin:1px 0 5px}
 .brk .b i{display:block;height:100%;background:var(--acc)}
 .sheet .chips{padding:8px 0 0}
+
+.irow{display:grid;grid-template-columns:1fr 110px 40px;gap:6px;margin-bottom:6px;align-items:center}
+.irow input{margin:0}
+.itot{font-size:13px;color:var(--mute);margin-top:8px}
+.items .chip{margin-top:2px}
+
+.qwrap{flex:1;min-width:0}
+.qrow{display:flex;gap:6px;align-items:center;margin-top:6px}
+.qrow .qn{flex:1;min-width:0}
+.qrow .qn2{flex:1;min-width:0;margin:0}
+.qrow input.qa{width:96px;margin:0;flex:none}
+.qrow .qs{color:var(--mute)}
+.qtot{font-weight:700;margin-top:8px}
+.qfree{margin-top:6px;white-space:pre-wrap}
+.remind .rl{margin-top:4px;cursor:pointer}
+.remind .chip{margin-top:8px}

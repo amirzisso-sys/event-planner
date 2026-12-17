@@ -11,6 +11,8 @@ const LIK = {high:'סבירות גבוהה', mid:'סבירות בינונית', 
 const LIKCLS = {high:'hi', mid:'mid', low:'lo'};
 const INC = {vat:'המחיר כולל מע״מ', light:'תאורה', sound:'הגברה', dj:'דיג׳יי / מוזיקה', staff:'בר עובדים (ברמנים)', alc:'בר אלכוהול', waiters:'מלצרות', chuppah:'חופה', design:'עיצוב ופרחים', cake:'עוגה / קינוחים', welcome:'קבלת פנים', security:'אבטחה', parking:'חניה', bridal:'חדר כלה / חתן', ac:'מיזוג'};
 const COSTCAT = {venue:'🏛️ אולם', photo:'📷 צלם / וידאו', dj:'🎧 דיג׳יי / מוזיקה', food:'🍽️ קייטרינג / אוכל', bar:'🍸 בר', light:'💡 תאורה והגברה', dress:'👗 שמלה / חליפה', design:'💐 עיצוב ופרחים', invites:'✉️ הזמנות', rabbi:'🕍 רב / חופה', beauty:'💄 איפור ושיער', other:'📦 אחר'};
+const REMIND = {d0:'ביום עצמו',d1:'יום לפני',d3:'3 ימים לפני',d7:'שבוע לפני',n:'ללא תזכורת'};
+const LEAD = {d0:0,d1:1,d3:3,d7:7,n:null};
 const SCHEMA = {
   guests:{one:'מוזמן', fields:[
     {k:'name',l:'שם',t:'text',req:1},
@@ -35,7 +37,8 @@ const SCHEMA = {
     {k:'status',l:'סטטוס',t:'select',o:{think:'בבדיקה',talk:'במו״מ',closed:'סגרנו',out:'נפסל'},def:'think'},
     {k:'plate',l:'מחיר למנה ₪',t:'number'},
     {k:'includes',l:'מה כלול במחיר?',t:'multi',o:INC},
-    {k:'extras',l:'לא כלול / תוספות בתשלום (למשל: הגברה 3,000 ₪)',t:'textarea'},
+    {k:'extraItems',l:'תוספות בתשלום שלא כלולות במחיר (שם + סכום ₪). הסכום נכנס לעלות האולם',t:'items'},
+    {k:'extras',l:'הערות על מה שלא כלול (טקסט חופשי)',t:'textarea'},
     {k:'cap',l:'קיבולת (אורחים)',t:'number'},
     {k:'minGuests',l:'מינימום מנות',t:'number'},
     {k:'dates',l:'תאריכים פנויים / רלוונטיים',t:'text'},
@@ -48,11 +51,14 @@ const SCHEMA = {
     {k:'who',l:'אחראי',t:'select',o:{a:'אני',b:'היא',c:'שנינו'},def:'c'},
     {k:'prio',l:'דחיפות',t:'select',o:{hi:'דחוף',mid:'רגיל',lo:'כשיהיה זמן'},def:'mid'},
     {k:'due',l:'עד תאריך',t:'date'},
+    {k:'remind',l:'תזכורת',t:'select',o:REMIND,def:'d1'},
     {k:'done',l:'בוצע',t:'check'},
     {k:'notes',l:'הערות',t:'textarea'}]},
   dates:{one:'תאריך', fields:[
     {k:'title',l:'מה קורה? (סיור באולם, מקדמה, טעימות…)',t:'text',req:1},
     {k:'date',l:'תאריך',t:'date',req:1},
+    {k:'time',l:'שעה (לא חובה)',t:'time'},
+    {k:'remind',l:'תזכורת',t:'select',o:REMIND,def:'d1'},
     {k:'done',l:'בוצע',t:'check'},
     {k:'notes',l:'הערות',t:'textarea'}]}
 };
@@ -85,6 +91,119 @@ function noteEl(kind, icon, title, text){
   if (!text || !String(text).trim()) return null;
   return h('div',{class:'note '+kind}, h('span',{class:'ico'},icon), h('div',{}, h('b',{},title), String(text).trim()));
 }
+const sumItems = a => (Array.isArray(a)?a:[]).reduce((t,r)=>t+(Number(r.a)||0),0);
+const itemsText = a => (Array.isArray(a)?a:[]).filter(r=>r.n||r.a).map(r=>'• '+(r.n||'תוספת')+' — '+money(r.a)).join('\n');
+function venueNote(p,pl,items){
+  const list = (Array.isArray(items)?items:[]).filter(r=>r.n||r.a), ex = sumItems(list);
+  return 'מחושב: '+nf(p)+' מנות × '+money(pl)+(ex?' + תוספות '+money(ex)+' ('+list.map(r=>(r.n||'תוספת')+' '+money(r.a)).join(', ')+')':'');
+}
+async function syncVenueCost(v){
+  const cost = data.costs.find(c=>c.id==='venue-main' && c.venueId===v.id);
+  const p = Number(v.portions)||0; if(!cost || !p) return;
+  const pl = Number(v.plate)||0;
+  await save('costs', Object.assign({}, cost, {estimate:p*pl+sumItems(v.extraItems), name:'אולם: '+v.name, notes:venueNote(p,pl,v.extraItems)}));
+}
+function extrasBanner(x){
+  const ex = sumItems(x.extraItems);
+  const parts = [itemsText(x.extraItems), ex?'סה״כ תוספות: '+money(ex):'', (x.extras||'').trim()].filter(Boolean).join('\n');
+  return noteEl('warn2','💸','לא כלול / תוספות בתשלום',parts);
+}
+
+function extrasQuick(x){
+  const items = (Array.isArray(x.extraItems)?x.extraItems:[]).map(r=>({n:r.n||'',a:r.a}));
+  const stop = e => e.stopPropagation();
+  const persist = async list => {
+    const nv = Object.assign({}, x, {extraItems:list});
+    try{ await save('venues', nv); if (nv.chosen) await syncVenueCost(nv); }catch(e){ toast('שמירה נכשלה: '+(e.message||e)); }
+  };
+  const rows = items.map((r,i)=>{
+    const ai = h('input',{type:'number',inputmode:'decimal',class:'qa',value:r.a??''});
+    ai.addEventListener('click',stop);
+    ai.addEventListener('change',()=>{ const l = items.map(q=>({n:q.n,a:q.a})); l[i].a = Number(ai.value)||0; persist(l); });
+    const del = h('button',{type:'button',class:'chip',onclick:e=>{ stop(e); if(!del.dataset.sure){ del.dataset.sure=1; del.textContent='בטוח?'; return; } persist(items.filter((_,j)=>j!==i)); }},'✕');
+    return h('div',{class:'qrow'}, h('span',{class:'qn'}, r.n||'תוספת'), ai, h('span',{class:'qs'},'₪'), del);
+  });
+  const nn = h('input',{type:'text',class:'qn2',placeholder:'תוספת חדשה'});
+  const na = h('input',{type:'number',inputmode:'decimal',class:'qa',placeholder:'₪'});
+  [nn,na].forEach(i=>i.addEventListener('click',stop));
+  const addBtn = h('button',{type:'button',class:'chip pri',onclick:e=>{ stop(e); if(!nn.value.trim() && !Number(na.value)) return; persist(items.concat([{n:nn.value.trim(), a:Number(na.value)||0}])); }},'➕');
+  const ex = sumItems(items);
+  return h('div',{class:'note warn2',onclick:stop},
+    h('span',{class:'ico'},'💸'),
+    h('div',{class:'qwrap'},
+      h('b',{},'תוספות בתשלום (לחצו על סכום כדי לשנות)'),
+      ...rows,
+      h('div',{class:'qrow'}, nn, na, addBtn),
+      ex ? h('div',{class:'qtot'},'סה״כ תוספות: '+money(ex)) : null,
+      (x.extras||'').trim() ? h('div',{class:'qfree'}, (x.extras||'').trim()) : null));
+}
+
+// ---- reminders ----
+const todayStr = () => { const d=new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); };
+function dueItems(){
+  const today = new Date(); today.setHours(0,0,0,0); const out = [];
+  const add = (col, x, ds) => {
+    if (x.done || !ds) return;
+    const lead = x.remind===undefined || x.remind===null || x.remind==='' ? 1 : LEAD[x.remind];
+    if (lead===null || lead===undefined) return;
+    const diff = Math.round((new Date(ds+'T00:00:00') - today)/864e5);
+    if (diff > lead) return;
+    if (col==='dates' && diff < -2) return;
+    out.push({col, x, diff, ds});
+  };
+  data.tasks.forEach(x=>add('tasks',x,x.due));
+  data.dates.forEach(x=>add('dates',x,x.date));
+  return out.sort((a,b)=>a.diff-b.diff);
+}
+const whenText = d => d===0?'היום':d===1?'מחר':d>1?'בעוד '+d+' ימים':d===-1?'אתמול':'באיחור של '+(-d)+' ימים';
+function remindBanner(root){
+  const items = dueItems();
+  const canNotify = typeof Notification!=='undefined';
+  const lines = items.slice(0,8).map(it=>h('div',{class:'rl',onclick:()=>{ ui.tab=it.col; render(); }},
+    '• '+(it.col==='dates'?'📅 ':'✅ ')+it.x.title+' — '+whenText(it.diff)+(it.x.time?' ב־'+it.x.time:'')));
+  const ask = canNotify && Notification.permission==='default' ? h('button',{class:'chip pri',onclick:async()=>{ try{ await Notification.requestPermission(); }catch(e){} render(); }},'🔔 הפעלת התראות בטלפון') : null;
+  if (!items.length && !ask) return;
+  root.append(h('div',{class:'note warn2 remind'}, h('span',{class:'ico'},'🔔'),
+    h('div',{class:'qwrap'}, h('b',{}, items.length?'תזכורות ('+items.length+')':'התראות'), ...lines, items.length>8?h('div',{class:'meta'},'ועוד '+(items.length-8)+'…'):null, ask)));
+}
+const NOTIFIED = new Set();
+function fireNotifications(){
+  const items = dueItems();
+  try{ if (navigator.setAppBadge){ items.length ? navigator.setAppBadge(items.length) : navigator.clearAppBadge(); } }catch(e){}
+  if (typeof Notification==='undefined' || Notification.permission!=='granted') return;
+  const day = todayStr();
+  items.forEach(it=>{
+    const key = 'ntf-'+it.col+'-'+it.x.id+'-'+day;
+    if (NOTIFIED.has(key)) return; NOTIFIED.add(key);
+    try{ if (localStorage.getItem(key)) return; localStorage.setItem(key,'1'); }catch(e){}
+    const opts = {body: whenText(it.diff)+(it.x.time?' ב־'+it.x.time:''), tag:key, icon:'icon-192.png', dir:'rtl', lang:'he'};
+    if (navigator.serviceWorker && navigator.serviceWorker.ready) navigator.serviceWorker.ready.then(r=>r.showNotification(it.x.title, opts)).catch(()=>{ try{ new Notification(it.x.title, opts); }catch(e){} });
+    else { try{ new Notification(it.x.title, opts); }catch(e){} }
+  });
+}
+function addToCalendar(x, ds){
+  const esc = t => String(t||'').replace(/\\/g,'\\\\').replace(/;/g,'\\;').replace(/,/g,'\\,').replace(/\r?\n/g,'\\n');
+  const d = ds.replace(/-/g,''); const lead = x.remind===undefined||x.remind===''||x.remind===null ? 1 : LEAD[x.remind];
+  const L = ['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//wedding//he//EN','BEGIN:VEVENT','UID:'+(x.id||Date.now())+'@wedding','DTSTAMP:'+new Date().toISOString().replace(/[-:]/g,'').slice(0,15)+'Z'];
+  if (x.time){
+    const [hh,mm] = x.time.split(':'); const st = d+'T'+hh+mm+'00';
+    const e = new Date(2000,0,1,Number(hh)+1,Number(mm)); const en = d+'T'+String(e.getHours()).padStart(2,'0')+mm+'00';
+    L.push('DTSTART:'+st,'DTEND:'+en);
+  } else {
+    const nx = new Date(ds+'T00:00:00'); nx.setDate(nx.getDate()+1);
+    L.push('DTSTART;VALUE=DATE:'+d,'DTEND;VALUE=DATE:'+nx.getFullYear()+String(nx.getMonth()+1).padStart(2,'0')+String(nx.getDate()).padStart(2,'0'));
+  }
+  L.push('SUMMARY:'+esc(x.title));
+  if (x.notes) L.push('DESCRIPTION:'+esc(x.notes));
+  if (lead!==null && lead!==undefined){
+    const trig = x.time ? (lead? '-P'+lead+'D' : '-PT1H') : (lead? '-PT'+(lead*24-9)+'H' : 'PT9H');
+    L.push('BEGIN:VALARM','ACTION:DISPLAY','DESCRIPTION:'+esc(x.title),'TRIGGER:'+trig,'END:VALARM');
+  }
+  L.push('END:VEVENT','END:VCALENDAR');
+  const blob = new Blob([L.join('\r\n')],{type:'text/calendar'});
+  const a = h('a',{href:URL.createObjectURL(blob), download:'event.ics'});
+  document.body.append(a); a.click(); setTimeout(()=>a.remove(),500);
+}
 function guestStats(){
   const g = data.guests, n = x => Number(x.count)||1;
   const sum = k => g.filter(x=>x.likelihood===k).reduce((a,x)=>a+n(x),0);
@@ -104,6 +223,25 @@ function openForm(col, item){
     else if (f.t==='check'){ el = h('input',{type:'checkbox'}); el.checked = !!obj[f.k]; }
     else if (f.t==='multi'){ const cur = Array.isArray(obj[f.k]) ? obj[f.k] : [];
       el = h('div',{class:'opts'}, Object.entries(f.o).map(([v,l])=>{ const cb = h('input',{type:'checkbox',value:v}); cb.checked = cur.includes(v); return h('label',{}, cb, l); })); }
+    else if (f.t==='items'){
+      const rows = (Array.isArray(obj[f.k])?obj[f.k]:[]).map(r=>({n:r.n||'',a:r.a??''}));
+      el = h('div',{class:'items'});
+      const totalEl = h('div',{class:'itot'});
+      const upd = ()=>{ totalEl.textContent = 'סה״כ תוספות: '+money(sumItems(rows)); };
+      const draw = ()=>{
+        el.replaceChildren(
+          ...rows.map((r,i)=>{
+            const ni = h('input',{type:'text',placeholder:'מה (למשל: הגברה)',value:r.n}); ni.addEventListener('input',()=>{ r.n = ni.value; });
+            const ai = h('input',{type:'number',inputmode:'decimal',placeholder:'₪',value:r.a}); ai.addEventListener('input',()=>{ r.a = ai.value; upd(); });
+            return h('div',{class:'irow'}, ni, ai, h('button',{type:'button',class:'chip',onclick:()=>{ rows.splice(i,1); draw(); }},'✕'));
+          }),
+          h('button',{type:'button',class:'chip pri',onclick:()=>{ rows.push({n:'',a:''}); draw(); }},'➕ הוספת תוספת'),
+          totalEl);
+        upd();
+      };
+      draw();
+      el.getValue = () => rows.filter(r=>String(r.n).trim()||Number(r.a)).map(r=>({n:String(r.n).trim(), a:Number(r.a)||0}));
+    }
     else { el = h('input',{type:f.t, inputmode:f.t==='number'?'decimal':undefined}); el.value = obj[f.k] ?? ''; }
     inputs[f.k]=el;
     return [h('label',{},f.l), el];
@@ -115,12 +253,12 @@ function openForm(col, item){
       h('div',{class:'btns'},
         h('button',{class:'save',onclick:async()=>{
           for (const f of sc.fields){
-            const el=inputs[f.k]; let v = f.t==='check'?el.checked : f.t==='multi' ? [...el.querySelectorAll('input:checked')].map(i=>i.value) : el.value;
+            const el=inputs[f.k]; let v = f.t==='check'?el.checked : f.t==='multi' ? [...el.querySelectorAll('input:checked')].map(i=>i.value) : f.t==='items' ? el.getValue() : el.value;
             if (f.t==='number') v = v===''?null:Number(v);
             obj[f.k]=v;
             if (f.req && !v){ el.focus(); return; }
           }
-          close(); try{ await save(col,obj);}catch(e){ toast('שמירה נכשלה: '+(e.message||e)); }
+          close(); try{ await save(col,obj); if (col==='venues' && obj.chosen) await syncVenueCost(obj); }catch(e){ toast('שמירה נכשלה: '+(e.message||e)); }
         }},'שמירה'),
         h('button',{class:'cancel',onclick:close},'ביטול'),
         isNew?null:h('button',{class:'del',onclick:async()=>{
@@ -179,42 +317,41 @@ function renderCosts(root){
 /* ----- choose a venue and push its price into the costs ----- */
 function openPickVenue(v){
   const gs = guestStats();
-  const def = Math.max(gs.expected, Number(v.minGuests)||0);
+  const def = Number(v.portions) || Math.max(gs.expected, Number(v.minGuests)||0);
+  const ex = sumItems(v.extraItems);
   const portions = h('input',{type:'number',inputmode:'numeric',value:def||''});
   const plate = h('input',{type:'number',inputmode:'decimal',value:v.plate??''});
-  const extra = h('input',{type:'number',inputmode:'decimal',placeholder:'0'});
   const mark = h('input',{type:'checkbox'}); mark.checked = true;
   const totalEl = h('div',{class:'note good'});
-  const val = () => ({p:Number(portions.value)||0, pl:Number(plate.value)||0, ex:Number(extra.value)||0});
-  const calc = () => { const {p,pl,ex} = val(); totalEl.replaceChildren(h('span',{class:'ico'},'🧮'), h('div',{}, h('b',{},'הסכום שיעבור לעלויות'), money(p*pl+ex)+'  ('+nf(p)+' מנות × '+money(pl)+(ex?' + '+money(ex):'')+')')); };
-  [portions,plate,extra].forEach(i=>i.addEventListener('input',calc));
+  const val = () => ({p:Number(portions.value)||0, pl:Number(plate.value)||0});
+  const calc = () => { const {p,pl} = val(); totalEl.replaceChildren(h('span',{class:'ico'},'🧮'), h('div',{}, h('b',{},'הסכום שיעבור לעלויות'), money(p*pl+ex)+'  ('+nf(p)+' מנות × '+money(pl)+(ex?' + תוספות '+money(ex):'')+')')); };
+  [portions,plate].forEach(i=>i.addEventListener('input',calc));
   const quick = (label, n) => n ? h('button',{type:'button',class:'chip',onclick:()=>{portions.value=n;calc();}},label+' ('+nf(n)+')') : null;
   const close = () => m.remove();
   const m = h('div',{class:'modal',onclick:e=>{ if(e.target===m) close(); }},
     h('div',{class:'sheet'},
       h('h2',{},'בחירת '+v.name+' כאולם שלנו'),
-      noteEl('warn2','💸','לא כלול / תוספות בתשלום (מהכרטיס של האולם)',v.extras),
+      ex ? noteEl('warn2','💸','תוספות בתשלום שנכללות בסכום (מהכרטיס של האולם)', itemsText(v.extraItems)+'\nסה״כ תוספות: '+money(ex)) : noteEl('info','💡','תוספות','אין תוספות בתשלום בכרטיס האולם. כדי להוסיף, ערכו את האולם. הסכום ייכנס אוטומטית לעלויות.'),
       h('label',{},'מספר מנות'), portions,
       h('div',{class:'chips'}, quick('הערכת הגעה',gs.expected), quick('כל המוזמנים',gs.total), quick('מינימום האולם',Number(v.minGuests)||0)),
       h('label',{},'מחיר למנה ₪'), plate,
-      h('label',{},'תוספות בתשלום שלא כלולות במחיר ₪ (אם יש)'), extra,
       totalEl,
       h('label',{style:'display:flex;align-items:center;gap:8px;color:var(--ink)'}, mark, 'לסמן את האולם כ״סגרנו״'),
       h('div',{class:'btns'},
         h('button',{class:'save',onclick:async()=>{
-          const {p,pl,ex} = val(); const total = p*pl+ex;
+          const {p,pl} = val(); const total = p*pl+ex;
           if(!total){ portions.focus(); return; }
           const prev = data.costs.find(c=>c.id==='venue-main'); const same = prev && prev.venueId===v.id;
           const cost = {id:'venue-main', name:'אולם: '+v.name, cat:'venue', estimate:total, venueId:v.id,
             actual: same?(prev.actual??null):null, paid: same?(prev.paid??null):null, due: same?(prev.due||''):'', status: same?(prev.status||'think'):'think',
-            notes:'מחושב: '+nf(p)+' מנות × '+money(pl)+(ex?' + תוספות '+money(ex):'')};
+            notes: venueNote(p,pl,v.extraItems)};
           close();
           try{
             await save('costs', cost);
             for (const x of data.venues){
               const want = x.id===v.id;
               const upd = Object.assign({}, x, {chosen:want});
-              if (want){ upd.plate = pl||x.plate||null; if (mark.checked) upd.status='closed'; }
+              if (want){ upd.plate = pl||x.plate||null; upd.portions = p; if (mark.checked) upd.status='closed'; }
               if (!!x.chosen!==want || want) await save('venues', upd);
             }
             toast('האולם נבחר והעלות עודכנה בעלויות ✓');
@@ -239,7 +376,9 @@ function renderVenues(root){
   if(est) root.append(h('div',{class:'warn'},'בהתבסס על רשימת המוזמנים: '+nf(est)+' אנשים בסך הכול, והערכת הגעה של כ־'+nf(gs.expected)+'. כך תוכלו להשוות מול המינימום והקיבולת של כל אולם.'));
   if(!data.venues.length) root.append(h('div',{class:'empty'},'עוד אין אולמות. לחצו על + להוספה'));
   data.venues.slice().sort((a,b)=>['closed','talk','think','out'].indexOf(a.status)-['closed','talk','think','out'].indexOf(b.status)).forEach(x=>{
-    const total = x.plate && est ? x.plate*Math.max(est,x.minGuests||0) : null;
+    const exSum = sumItems(x.extraItems);
+    const base = x.plate && est ? x.plate*Math.max(est,x.minGuests||0) : null;
+    const total = base!==null ? base+exSum : null;
     const cost = data.costs.find(c=>c.id==='venue-main' && c.venueId===x.id);
     const chosen = !!(x.chosen && cost);
     root.append(h('div',{class:'row'+(chosen?' chosen':''),onclick:()=>openForm('venues',x)},
@@ -248,12 +387,12 @@ function renderVenues(root){
       x.dates?h('div',{class:'meta'},'📅 '+x.dates):null,
       x.contact?h('div',{class:'meta'},'📞 '+x.contact):null,
       (x.includes&&x.includes.length)?h('div',{class:'inc'}, x.includes.map(k=>h('span',{class:'ic'},'✓ '+(INC[k]||k)))):null,
-      noteEl('warn2','💸','לא כלול / תוספות בתשלום',x.extras),
+      extrasQuick(x),
       noteEl('good','👍','יתרונות',x.pros),
       noteEl('bad','⚠️','חסרונות',x.cons),
       noteEl('info','📝','הערות',x.notes),
-      total?h('div',{class:'meta'},'הערכת עלות אירוח לפי כל המוזמנים: '+money(total)):null,
-      chosen?noteEl('good','✅','האולם שלנו','נכנס לעלויות: '+money(Number(cost.actual)||Number(cost.estimate)||0)):null,
+      total?h('div',{class:'meta'},'הערכת עלות כוללת לפי כל המוזמנים: '+money(total)+(exSum?' ('+money(base)+' מנות + '+money(exSum)+' תוספות)':'')):null,
+      chosen?noteEl('good','✅','האולם שלנו','נכנס לעלויות: '+money(Number(cost.actual)||Number(cost.estimate)||0)+(exSum?' (כולל תוספות '+money(exSum)+')':'')):null,
       x.status==='out'?null:h('div',{class:'vbtns'},
         h('button',{class:'chip'+(chosen?'':' pri'),onclick:e=>{e.stopPropagation();openPickVenue(x);}}, chosen?'עדכון החישוב':'📌 בחירה כאולם שלנו'),
         chosen?h('button',{class:'chip',onclick:e=>{e.stopPropagation(); const b=e.currentTarget; if(!b.dataset.sure){b.dataset.sure=1;b.textContent='בטוח? לחצו שוב';return;} unpickVenue(x);}},'ביטול בחירה'):null)));
@@ -284,7 +423,8 @@ function renderTasks(root){
       h('span',{class:'tag '+(x.done?'hi':late(x)?'lo':x.prio==='hi'?'mid':'gray')},x.done?'בוצע ✓':late(x)?'באיחור':prl[x.prio]||'')),
     h('div',{class:'meta'},[who[x.who],x.due?'עד '+new Date(x.due+'T00:00:00').toLocaleDateString('he-IL',{day:'numeric',month:'long'}):null].filter(Boolean).join(' · ')),
     noteEl('info','📝','הערות',x.notes),
-    x.done?null:h('div',{class:'meta'},h('button',{class:'chip',onclick:async e=>{e.stopPropagation();try{await save('tasks',Object.assign({},x,{done:true}));}catch(err){toast('שמירה נכשלה');}}},'סימון כבוצע')))));
+    x.done?null:h('div',{class:'meta'},h('button',{class:'chip',onclick:async e=>{e.stopPropagation();try{await save('tasks',Object.assign({},x,{done:true}));}catch(err){toast('שמירה נכשלה');}}},'סימון כבוצע'),
+      x.due?h('button',{class:'chip',onclick:e=>{e.stopPropagation();addToCalendar(x,x.due);}},'📅 ליומן'):null))));
 }
 function renderDates(root){
   const today = new Date(); today.setHours(0,0,0,0);
@@ -294,16 +434,20 @@ function renderDates(root){
     const label = x.done?'בוצע ✓':diff===0?'היום':diff>0?'בעוד '+diff+' ימים':'לפני '+(-diff)+' ימים';
     root.append(h('div',{class:'row',style:x.done?'opacity:.55':'',onclick:()=>openForm('dates',x)},
       h('div',{class:'top'},h('span',{class:'name'},x.title),h('span',{class:'tag '+(x.done?'hi':diff<0?'lo':diff<=7?'mid':'gray')},label)),
-      h('div',{class:'meta'},d.toLocaleDateString('he-IL',{weekday:'long',day:'numeric',month:'long',year:'numeric'})),
-      noteEl('info','📝','הערות',x.notes)));
+      h('div',{class:'meta'},d.toLocaleDateString('he-IL',{weekday:'long',day:'numeric',month:'long',year:'numeric'})+(x.time?' · '+x.time:'')),
+      noteEl('info','📝','הערות',x.notes),
+      x.done?null:h('div',{class:'meta'},h('button',{class:'chip',onclick:e=>{e.stopPropagation();addToCalendar(x,x.date);}},'📅 הוספה ליומן'))));
   });
 }
 function render(){
   const root = $('#main'); root.replaceChildren();
+  remindBanner(root);
   ({guests:renderGuests,costs:renderCosts,venues:renderVenues,tasks:renderTasks,dates:renderDates})[ui.tab](root);
   $('#nav').replaceChildren(...TABS.map(([k,i,l])=>h('button',{class:ui.tab===k?'on':'',onclick:()=>{ui.tab=k;render();window.scrollTo(0,0);}},h('span',{class:'i'},i),l)));
+  fireNotifications();
 }
 $('#fab').addEventListener('click',()=>openForm(ui.tab));
+document.addEventListener('visibilitychange',()=>{ if(!document.hidden && typeof data!=='undefined') render(); });
 
 /* ---------- login + live data ---------- */
 let unsubs = [];
