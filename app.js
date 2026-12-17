@@ -9,6 +9,8 @@ const db = initializeFirestore(fbApp, {localCache: persistentLocalCache({tabMana
 
 const LIK = {high:'סבירות גבוהה', mid:'סבירות בינונית', low:'סבירות נמוכה'};
 const LIKCLS = {high:'hi', mid:'mid', low:'lo'};
+const INC = {vat:'המחיר כולל מע״מ', light:'תאורה', sound:'הגברה', dj:'דיג׳יי / מוזיקה', staff:'בר עובדים (ברמנים)', alc:'בר אלכוהול', waiters:'מלצרות', chuppah:'חופה', design:'עיצוב ופרחים', cake:'עוגה / קינוחים', welcome:'קבלת פנים', security:'אבטחה', parking:'חניה', bridal:'חדר כלה / חתן', ac:'מיזוג'};
+const COSTCAT = {venue:'🏛️ אולם', photo:'📷 צלם / וידאו', dj:'🎧 דיג׳יי / מוזיקה', food:'🍽️ קייטרינג / אוכל', bar:'🍸 בר', light:'💡 תאורה והגברה', dress:'👗 שמלה / חליפה', design:'💐 עיצוב ופרחים', invites:'✉️ הזמנות', rabbi:'🕍 רב / חופה', beauty:'💄 איפור ושיער', other:'📦 אחר'};
 const SCHEMA = {
   guests:{one:'מוזמן', fields:[
     {k:'name',l:'שם',t:'text',req:1},
@@ -20,6 +22,7 @@ const SCHEMA = {
     {k:'notes',l:'הערות',t:'textarea'}]},
   costs:{one:'הוצאה', fields:[
     {k:'name',l:'סעיף (צלם, DJ, שמלה…)',t:'text',req:1},
+    {k:'cat',l:'קטגוריה',t:'select',o:COSTCAT,def:'other'},
     {k:'estimate',l:'הערכה / הצעת מחיר ₪',t:'number'},
     {k:'actual',l:'מחיר סגור ₪',t:'number'},
     {k:'paid',l:'שולם עד כה ₪',t:'number'},
@@ -31,6 +34,8 @@ const SCHEMA = {
     {k:'place',l:'מיקום',t:'text'},
     {k:'status',l:'סטטוס',t:'select',o:{think:'בבדיקה',talk:'במו״מ',closed:'סגרנו',out:'נפסל'},def:'think'},
     {k:'plate',l:'מחיר למנה ₪',t:'number'},
+    {k:'includes',l:'מה כלול במחיר?',t:'multi',o:INC},
+    {k:'extras',l:'לא כלול / תוספות בתשלום (למשל: הגברה 3,000 ₪)',t:'textarea'},
     {k:'cap',l:'קיבולת (אורחים)',t:'number'},
     {k:'minGuests',l:'מינימום מנות',t:'number'},
     {k:'dates',l:'תאריכים פנויים / רלוונטיים',t:'text'},
@@ -76,6 +81,15 @@ const newId = () => Date.now().toString(36)+Math.random().toString(36).slice(2,6
 async function save(col, obj){ await setDoc(doc(db, col, obj.id), obj); }
 async function remove(col, id){ await deleteDoc(doc(db, col, id)); }
 function toast(t){ $('#status').textContent = t; }
+function noteEl(kind, icon, title, text){
+  if (!text || !String(text).trim()) return null;
+  return h('div',{class:'note '+kind}, h('span',{class:'ico'},icon), h('div',{}, h('b',{},title), String(text).trim()));
+}
+function guestStats(){
+  const g = data.guests, n = x => Number(x.count)||1;
+  const sum = k => g.filter(x=>x.likelihood===k).reduce((a,x)=>a+n(x),0);
+  return {total: g.reduce((a,x)=>a+n(x),0), high: sum('high'), mid: sum('mid'), low: sum('low'), expected: sum('high')+Math.round(sum('mid')*0.6)};
+}
 
 /* ---------- form modal ---------- */
 function openForm(col, item){
@@ -88,6 +102,8 @@ function openForm(col, item){
     if (f.t==='select'){ el = h('select',{}, Object.entries(f.o).map(([v,l])=>h('option',{value:v},l))); el.value = obj[f.k] ?? Object.keys(f.o)[0]; }
     else if (f.t==='textarea'){ el = h('textarea',{rows:3}); el.value = obj[f.k] ?? ''; }
     else if (f.t==='check'){ el = h('input',{type:'checkbox'}); el.checked = !!obj[f.k]; }
+    else if (f.t==='multi'){ const cur = Array.isArray(obj[f.k]) ? obj[f.k] : [];
+      el = h('div',{class:'opts'}, Object.entries(f.o).map(([v,l])=>{ const cb = h('input',{type:'checkbox',value:v}); cb.checked = cur.includes(v); return h('label',{}, cb, l); })); }
     else { el = h('input',{type:f.t, inputmode:f.t==='number'?'decimal':undefined}); el.value = obj[f.k] ?? ''; }
     inputs[f.k]=el;
     return [h('label',{},f.l), el];
@@ -99,7 +115,7 @@ function openForm(col, item){
       h('div',{class:'btns'},
         h('button',{class:'save',onclick:async()=>{
           for (const f of sc.fields){
-            const el=inputs[f.k]; let v = f.t==='check'?el.checked:el.value;
+            const el=inputs[f.k]; let v = f.t==='check'?el.checked : f.t==='multi' ? [...el.querySelectorAll('input:checked')].map(i=>i.value) : el.value;
             if (f.t==='number') v = v===''?null:Number(v);
             obj[f.k]=v;
             if (f.req && !v){ el.focus(); return; }
@@ -130,37 +146,117 @@ function renderGuests(root){
   if(!list.length) root.append(h('div',{class:'empty'},'עוד אין מוזמנים כאן. לחצו על + להוספה'));
   list.forEach(x=>root.append(h('div',{class:'row',onclick:()=>openForm('guests',x)},
     h('div',{class:'top'},h('span',{class:'name'},x.name+((Number(x.count)||1)>1?' (+'+((Number(x.count)||1)-1)+')':'')),h('span',{class:'tag '+(LIKCLS[x.likelihood]||'gray')},LIK[x.likelihood]||'—')),
-    h('div',{class:'meta'},[sides[x.side],x.group,x.phone].filter(Boolean).join(' · ')))));
+    h('div',{class:'meta'},[sides[x.side],x.group,x.phone].filter(Boolean).join(' · ')), noteEl('info','📝','הערות',x.notes))));
 }
 function renderCosts(root){
   const c = data.costs;
-  const est = c.reduce((a,x)=>a+(Number(x.actual)||Number(x.estimate)||0),0);
+  const amt = x => Number(x.actual)||Number(x.estimate)||0;
+  const est = c.reduce((a,x)=>a+amt(x),0);
   const paid = c.reduce((a,x)=>a+(Number(x.paid)||0),0);
+  const closed = c.reduce((a,x)=>a+(Number(x.actual)||0),0);
   root.append(h('div',{class:'stats'},
-    h('div',{class:'stat'},h('b',{},money(est)),h('span',{},'סה״כ (סגור, ואם אין – הערכה)')),
+    h('div',{class:'stat'},h('b',{},money(est)),h('span',{},'סה״כ כולל הכול')),
     h('div',{class:'stat'},h('b',{},money(paid)),h('span',{},'שולם')),
     h('div',{class:'stat'},h('b',{},money(est-paid)),h('span',{},'נשאר לשלם'))));
   if(est) root.append(h('div',{class:'bar'},h('i',{style:'width:'+Math.min(100,paid/est*100)+'%'})));
+  if(est) root.append(noteEl('info','🧾','מתוך הסה״כ','מחיר סגור: '+money(closed)+'\nהערכות (עוד לא סגור): '+money(est-closed)));
+  const by = {};
+  c.forEach(x=>{ const k = COSTCAT[x.cat]?x.cat:'other'; by[k]=(by[k]||0)+amt(x); });
+  const rows = Object.entries(by).filter(([,v])=>v>0).sort((a,b)=>b[1]-a[1]);
+  if(rows.length) root.append(h('div',{class:'brk'},
+    h('div',{class:'bt'},'פירוט לפי קטגוריה'),
+    rows.map(([k,v])=>[h('div',{class:'r'},h('span',{},COSTCAT[k]),h('b',{},money(v))), h('div',{class:'b'},h('i',{style:'width:'+(v/est*100)+'%'}))]),
+    h('div',{class:'r tot'},h('span',{},'סה״כ'),h('b',{},money(est)))));
   root.append(h('div',{style:'height:10px'}));
   const st = {think:'בבדיקה',closed:'סגור',done:'שולם'};
   if(!c.length) root.append(h('div',{class:'empty'},'עוד אין הוצאות. לחצו על + להוספה'));
-  c.slice().sort((a,b)=>String(a.due||'9').localeCompare(String(b.due||'9'))).forEach(x=>root.append(h('div',{class:'row',onclick:()=>openForm('costs',x)},
+  c.slice().sort((a,b)=>String(a.due||'9').localeCompare(String(b.due||'9'))).forEach(x=>root.append(h('div',{class:'row'+(x.id==='venue-main'?' chosen':''),onclick:()=>openForm('costs',x)},
     h('div',{class:'top'},h('span',{class:'name'},x.name),h('span',{class:'tag '+(x.status==='done'?'hi':x.status==='closed'?'mid':'gray')},st[x.status]||'')),
-    h('div',{class:'meta'},[x.actual?'סגור '+money(x.actual):(x.estimate?'הערכה '+money(x.estimate):null), x.paid?'שולם '+money(x.paid):null, x.due?'תשלום ב־'+x.due:null].filter(Boolean).join(' · ')))));
+    h('div',{class:'meta'},[COSTCAT[x.cat], x.actual?'סגור '+money(x.actual):(x.estimate?'הערכה '+money(x.estimate):null), x.paid?'שולם '+money(x.paid):null, x.due?'תשלום ב־'+x.due:null].filter(Boolean).join(' · ')),
+    noteEl('info','📝','הערות',x.notes))));
 }
+
+/* ----- choose a venue and push its price into the costs ----- */
+function openPickVenue(v){
+  const gs = guestStats();
+  const def = Math.max(gs.expected, Number(v.minGuests)||0);
+  const portions = h('input',{type:'number',inputmode:'numeric',value:def||''});
+  const plate = h('input',{type:'number',inputmode:'decimal',value:v.plate??''});
+  const extra = h('input',{type:'number',inputmode:'decimal',placeholder:'0'});
+  const mark = h('input',{type:'checkbox'}); mark.checked = true;
+  const totalEl = h('div',{class:'note good'});
+  const val = () => ({p:Number(portions.value)||0, pl:Number(plate.value)||0, ex:Number(extra.value)||0});
+  const calc = () => { const {p,pl,ex} = val(); totalEl.replaceChildren(h('span',{class:'ico'},'🧮'), h('div',{}, h('b',{},'הסכום שיעבור לעלויות'), money(p*pl+ex)+'  ('+nf(p)+' מנות × '+money(pl)+(ex?' + '+money(ex):'')+')')); };
+  [portions,plate,extra].forEach(i=>i.addEventListener('input',calc));
+  const quick = (label, n) => n ? h('button',{type:'button',class:'chip',onclick:()=>{portions.value=n;calc();}},label+' ('+nf(n)+')') : null;
+  const close = () => m.remove();
+  const m = h('div',{class:'modal',onclick:e=>{ if(e.target===m) close(); }},
+    h('div',{class:'sheet'},
+      h('h2',{},'בחירת '+v.name+' כאולם שלנו'),
+      noteEl('warn2','💸','לא כלול / תוספות בתשלום (מהכרטיס של האולם)',v.extras),
+      h('label',{},'מספר מנות'), portions,
+      h('div',{class:'chips'}, quick('הערכת הגעה',gs.expected), quick('כל המוזמנים',gs.total), quick('מינימום האולם',Number(v.minGuests)||0)),
+      h('label',{},'מחיר למנה ₪'), plate,
+      h('label',{},'תוספות בתשלום שלא כלולות במחיר ₪ (אם יש)'), extra,
+      totalEl,
+      h('label',{style:'display:flex;align-items:center;gap:8px;color:var(--ink)'}, mark, 'לסמן את האולם כ״סגרנו״'),
+      h('div',{class:'btns'},
+        h('button',{class:'save',onclick:async()=>{
+          const {p,pl,ex} = val(); const total = p*pl+ex;
+          if(!total){ portions.focus(); return; }
+          const prev = data.costs.find(c=>c.id==='venue-main'); const same = prev && prev.venueId===v.id;
+          const cost = {id:'venue-main', name:'אולם: '+v.name, cat:'venue', estimate:total, venueId:v.id,
+            actual: same?(prev.actual??null):null, paid: same?(prev.paid??null):null, due: same?(prev.due||''):'', status: same?(prev.status||'think'):'think',
+            notes:'מחושב: '+nf(p)+' מנות × '+money(pl)+(ex?' + תוספות '+money(ex):'')};
+          close();
+          try{
+            await save('costs', cost);
+            for (const x of data.venues){
+              const want = x.id===v.id;
+              const upd = Object.assign({}, x, {chosen:want});
+              if (want){ upd.plate = pl||x.plate||null; if (mark.checked) upd.status='closed'; }
+              if (!!x.chosen!==want || want) await save('venues', upd);
+            }
+            toast('האולם נבחר והעלות עודכנה בעלויות ✓');
+          }catch(e){ toast('שמירה נכשלה: '+(e.message||e)); }
+        }},'בחירה והעברה לעלויות'),
+        h('button',{class:'cancel',onclick:close},'ביטול'))));
+  document.body.append(m); calc();
+}
+async function unpickVenue(v){
+  try{
+    const prev = data.costs.find(c=>c.id==='venue-main');
+    if (prev && prev.venueId===v.id) await remove('costs','venue-main');
+    await save('venues', Object.assign({}, v, {chosen:false}));
+    toast('הבחירה בוטלה והעלות הוסרה מהעלויות');
+  }catch(e){ toast('הפעולה נכשלה'); }
+}
+
 function renderVenues(root){
   const st = {think:'בבדיקה',talk:'במו״מ',closed:'סגרנו',out:'נפסל'};
   const cls = {think:'gray',talk:'mid',closed:'hi',out:'lo'};
-  const est = data.guests.reduce((a,x)=>a+(Number(x.count)||1),0);
-  if(est) root.append(h('div',{class:'warn'},'בהתבסס על רשימת המוזמנים: '+nf(est)+' אנשים בסך הכול. כך תוכלו להשוות מול המינימום והקיבולת של כל אולם.'));
+  const gs = guestStats(); const est = gs.total;
+  if(est) root.append(h('div',{class:'warn'},'בהתבסס על רשימת המוזמנים: '+nf(est)+' אנשים בסך הכול, והערכת הגעה של כ־'+nf(gs.expected)+'. כך תוכלו להשוות מול המינימום והקיבולת של כל אולם.'));
   if(!data.venues.length) root.append(h('div',{class:'empty'},'עוד אין אולמות. לחצו על + להוספה'));
   data.venues.slice().sort((a,b)=>['closed','talk','think','out'].indexOf(a.status)-['closed','talk','think','out'].indexOf(b.status)).forEach(x=>{
     const total = x.plate && est ? x.plate*Math.max(est,x.minGuests||0) : null;
-    root.append(h('div',{class:'row',onclick:()=>openForm('venues',x)},
-      h('div',{class:'top'},h('span',{class:'name'},x.name),h('span',{class:'tag '+cls[x.status]},st[x.status]||'')),
+    const cost = data.costs.find(c=>c.id==='venue-main' && c.venueId===x.id);
+    const chosen = !!(x.chosen && cost);
+    root.append(h('div',{class:'row'+(chosen?' chosen':''),onclick:()=>openForm('venues',x)},
+      h('div',{class:'top'},h('span',{class:'name'},(chosen?'🏛️ ':'')+x.name),h('span',{class:'tag '+cls[x.status]},st[x.status]||'')),
       h('div',{class:'meta'},[x.place,x.plate?money(x.plate)+' למנה':null,x.cap?'עד '+nf(x.cap)+' אורחים':null,x.minGuests?'מינימום '+nf(x.minGuests):null].filter(Boolean).join(' · ')),
       x.dates?h('div',{class:'meta'},'📅 '+x.dates):null,
-      total?h('div',{class:'meta'},'הערכת עלות אירוח: '+money(total)):null));
+      x.contact?h('div',{class:'meta'},'📞 '+x.contact):null,
+      (x.includes&&x.includes.length)?h('div',{class:'inc'}, x.includes.map(k=>h('span',{class:'ic'},'✓ '+(INC[k]||k)))):null,
+      noteEl('warn2','💸','לא כלול / תוספות בתשלום',x.extras),
+      noteEl('good','👍','יתרונות',x.pros),
+      noteEl('bad','⚠️','חסרונות',x.cons),
+      noteEl('info','📝','הערות',x.notes),
+      total?h('div',{class:'meta'},'הערכת עלות אירוח לפי כל המוזמנים: '+money(total)):null,
+      chosen?noteEl('good','✅','האולם שלנו','נכנס לעלויות: '+money(Number(cost.actual)||Number(cost.estimate)||0)):null,
+      x.status==='out'?null:h('div',{class:'vbtns'},
+        h('button',{class:'chip'+(chosen?'':' pri'),onclick:e=>{e.stopPropagation();openPickVenue(x);}}, chosen?'עדכון החישוב':'📌 בחירה כאולם שלנו'),
+        chosen?h('button',{class:'chip',onclick:e=>{e.stopPropagation(); const b=e.currentTarget; if(!b.dataset.sure){b.dataset.sure=1;b.textContent='בטוח? לחצו שוב';return;} unpickVenue(x);}},'ביטול בחירה'):null)));
   });
 }
 function renderTasks(root){
@@ -186,7 +282,8 @@ function renderTasks(root){
     h('div',{class:'top'},
       h('span',{class:'name',style:x.done?'text-decoration:line-through':''},x.title),
       h('span',{class:'tag '+(x.done?'hi':late(x)?'lo':x.prio==='hi'?'mid':'gray')},x.done?'בוצע ✓':late(x)?'באיחור':prl[x.prio]||'')),
-    h('div',{class:'meta'},[who[x.who],x.due?'עד '+new Date(x.due+'T00:00:00').toLocaleDateString('he-IL',{day:'numeric',month:'long'}):null,x.notes].filter(Boolean).join(' · ')),
+    h('div',{class:'meta'},[who[x.who],x.due?'עד '+new Date(x.due+'T00:00:00').toLocaleDateString('he-IL',{day:'numeric',month:'long'}):null].filter(Boolean).join(' · ')),
+    noteEl('info','📝','הערות',x.notes),
     x.done?null:h('div',{class:'meta'},h('button',{class:'chip',onclick:async e=>{e.stopPropagation();try{await save('tasks',Object.assign({},x,{done:true}));}catch(err){toast('שמירה נכשלה');}}},'סימון כבוצע')))));
 }
 function renderDates(root){
@@ -197,7 +294,8 @@ function renderDates(root){
     const label = x.done?'בוצע ✓':diff===0?'היום':diff>0?'בעוד '+diff+' ימים':'לפני '+(-diff)+' ימים';
     root.append(h('div',{class:'row',style:x.done?'opacity:.55':'',onclick:()=>openForm('dates',x)},
       h('div',{class:'top'},h('span',{class:'name'},x.title),h('span',{class:'tag '+(x.done?'hi':diff<0?'lo':diff<=7?'mid':'gray')},label)),
-      h('div',{class:'meta'},d.toLocaleDateString('he-IL',{weekday:'long',day:'numeric',month:'long',year:'numeric'})+(x.notes?' · '+x.notes:''))));
+      h('div',{class:'meta'},d.toLocaleDateString('he-IL',{weekday:'long',day:'numeric',month:'long',year:'numeric'})),
+      noteEl('info','📝','הערות',x.notes)));
   });
 }
 function render(){

@@ -43,3 +43,33 @@ input[type=checkbox]{width:auto;transform:scale(1.4);margin:6px}
 #login h2{margin:0 0 4px}
 #login .err{color:var(--lo);font-size:14px;min-height:20px;margin-top:8px}
 #logout{background:none;border:0;color:var(--mute);font:inherit;font-size:12px;cursor:pointer;padding:0;margin-inline-start:8px;text-decoration:underline}
+
+.opts{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.opts label{display:flex;align-items:center;gap:8px;margin:0;font-size:14px;color:var(--ink);padding:8px;border:1px solid var(--line);border-radius:10px;background:var(--bg);cursor:pointer}
+.opts input[type=checkbox]{margin:0;transform:none;width:18px;height:18px;flex:0 0 auto}
+.inc{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.ic{font-size:12px;background:var(--acc2);color:var(--ink);border-radius:999px;padding:2px 9px}
+
+/* note banners */
+.note{display:flex;gap:10px;align-items:flex-start;border-radius:12px;padding:10px 12px;margin-top:8px;font-size:14px;line-height:1.45;white-space:pre-wrap;border:1px solid transparent}
+.note .ico{font-size:18px;line-height:1.2;flex:0 0 auto}
+.note b{display:block;font-size:12px;margin-bottom:2px;opacity:.85}
+.note.warn2{background:#fff1e0;border-color:#f1c68f;color:#6b3f0b}
+.note.good{background:#e7f4ec;border-color:#b6dcc3;color:#1f5a37}
+.note.bad{background:#fbe9e7;border-color:#efbab3;color:#7a2c24}
+.note.info{background:var(--acc2);border-color:var(--line);color:var(--ink)}
+@media (prefers-color-scheme:dark){
+  .note.warn2{background:#3b2c18;border-color:#6b5230;color:#f3d9b1}
+  .note.good{background:#1e3527;border-color:#34583f;color:#bfe6cc}
+  .note.bad{background:#3d211e;border-color:#6a3a35;color:#f0c4be}
+}
+.row.chosen{border-color:var(--hi);box-shadow:0 0 0 1px var(--hi) inset}
+.vbtns{display:flex;gap:8px;margin-top:10px}
+.chip.pri{background:var(--acc);color:#fff;border-color:var(--acc)}
+.brk{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:10px 12px;margin:10px 0 0}
+.brk .bt{font-size:13px;color:var(--mute);margin-bottom:4px}
+.brk .r{display:flex;justify-content:space-between;font-size:14px;padding:3px 0}
+.brk .r.tot{border-top:1px solid var(--line);margin-top:4px;padding-top:6px;font-weight:600}
+.brk .b{height:6px;background:var(--line);border-radius:4px;overflow:hidden;margin:1px 0 5px}
+.brk .b i{display:block;height:100%;background:var(--acc)}
+.sheet .chips{padding:8px 0 0}
