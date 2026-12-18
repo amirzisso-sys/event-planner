@@ -9,6 +9,7 @@ const db = initializeFirestore(fbApp, {localCache: persistentLocalCache({tabMana
 
 const LIK = {high:'סבירות גבוהה', mid:'סבירות בינונית', low:'סבירות נמוכה'};
 const LIKCLS = {high:'hi', mid:'mid', low:'lo'};
+const LIK_OPT = Object.assign({'':'לא הוגדר'}, LIK);
 const INC = {vat:'המחיר כולל מע״מ', light:'תאורה', sound:'הגברה', dj:'דיג׳יי / מוזיקה', staff:'בר עובדים (ברמנים)', alc:'בר אלכוהול', waiters:'מלצרות', chuppah:'חופה', design:'עיצוב ופרחים', cake:'עוגה / קינוחים', welcome:'קבלת פנים', security:'אבטחה', parking:'חניה', bridal:'חדר כלה / חתן', ac:'מיזוג'};
 const COSTCAT = {venue:'🏛️ אולם', photo:'📷 צלם / וידאו', dj:'🎧 דיג׳יי / מוזיקה', food:'🍽️ קייטרינג / אוכל', bar:'🍸 בר', light:'💡 תאורה והגברה', dress:'👗 שמלה / חליפה', design:'💐 עיצוב ופרחים', invites:'✉️ הזמנות', rabbi:'🕍 רב / חופה', beauty:'💄 איפור ושיער', other:'📦 אחר'};
 const REMIND = {d0:'ביום עצמו',d1:'יום לפני',d3:'3 ימים לפני',d7:'שבוע לפני',n:'ללא תזכורת'};
@@ -16,10 +17,12 @@ const LEAD = {d0:0,d1:1,d3:3,d7:7,n:null};
 const SCHEMA = {
   guests:{one:'מוזמן', fields:[
     {k:'name',l:'שם',t:'text',req:1},
-    {k:'count',l:'מספר אנשים (איתו/איתה)',t:'number',def:1},
-    {k:'likelihood',l:'סבירות הגעה',t:'select',o:LIK,def:'high'},
-    {k:'side',l:'צד',t:'select',o:{a:'צד שלי',b:'צד שלה',c:'משותף'},def:'a'},
-    {k:'group',l:'קבוצה (תיקייה) — בחרו או הקלידו חדשה',t:'group'},
+    {k:'count',l:'כמות (מבוגרים)',t:'number',def:1},
+    {k:'kids',l:'ילדים',t:'number'},
+    {k:'babies',l:'תינוקות (לא נספרים במנות)',t:'number'},
+    {k:'likelihood',l:'סבירות הגעה',t:'select',o:LIK_OPT,def:''},
+    {k:'side',l:'צד',t:'select',o:{'':'לא הוגדר',a:'צד שלי',b:'צד שלה',c:'משותף'},def:''},
+    {k:'group',l:'תיקייה (אפשר מקונן: צד חתן/משפחה)',t:'group'},
     {k:'phone',l:'טלפון',t:'tel'},
     {k:'notes',l:'הערות',t:'textarea'}]},
   costs:{one:'הוצאה', fields:[
@@ -206,12 +209,11 @@ function addToCalendar(x, ds){
   document.body.append(a); a.click(); setTimeout(()=>a.remove(),500);
 }
 function guestStats(){
-  const g = data.guests, n = x => Number(x.count)||1;
-  const sum = k => g.filter(x=>x.likelihood===k).reduce((a,x)=>a+n(x),0);
-  return {total: g.reduce((a,x)=>a+n(x),0), high: sum('high'), mid: sum('mid'), low: sum('low'), expected: sum('high')+Math.round(sum('mid')*0.6)};
+  const g = data.guests, n = x => (Number(x.count)||1)+(Number(x.kids)||0);
+  const sum = k => g.filter(x=>(LIK[x.likelihood]?x.likelihood:'none')===k).reduce((a,x)=>a+n(x),0);
+  const high = sum('high'), mid = sum('mid');
+  return {total: g.reduce((a,x)=>a+n(x),0), high, mid, low: sum('low'), none: sum('none'), expected: high+Math.round(mid*0.6)};
 }
-
-/* ---------- form modal ---------- */
 function openForm(col, item, preset){
   const sc = SCHEMA[col]; const isNew = !item;
   const obj = Object.assign({}, item || {id:newId()});
@@ -258,7 +260,7 @@ function openForm(col, item, preset){
           for (const f of sc.fields){
             const el=inputs[f.k]; let v = f.t==='check'?el.checked : f.t==='multi' ? [...el.querySelectorAll('input:checked')].map(i=>i.value) : f.t==='items' ? el.getValue() : el.value;
             if (f.t==='number') v = v===''?null:Number(v);
-            if (f.t==='group') v = String(v||'').trim();
+            if (f.t==='group') v = normPath(v);
             obj[f.k]=v;
             if (f.req && !v){ el.focus(); return; }
           }
@@ -274,85 +276,289 @@ function openForm(col, item, preset){
 
 /* ---------- views ---------- */
 const GROUP_SUGGEST = [];
-const gname = x => (x.group||'').trim();
-function groupNames(){ const set = new Set(); data.guests.forEach(x=>{ if(gname(x)) set.add(gname(x)); }); data.groups.forEach(x=>{ if((x.name||'').trim()) set.add(x.name.trim()); }); return [...set].sort((a,b)=>a.localeCompare(b,'he')); }
+const normPath = p => String(p||'').split('/').map(t=>t.trim()).filter(Boolean).join('/');
+const gname = x => normPath(x.group);
+const leafOf = p => p.split('/').pop();
+const parentOf = p => p.includes('/') ? p.slice(0,p.lastIndexOf('/')) : '';
+const showPath = p => p.split('/').join(' › ');
+const inSub = (p,k) => p===k || p.startsWith(k+'/');
+const adultsOf = x => Number(x.count)||1;
+const kidsOf = x => Number(x.kids)||0;
+const babiesOf = x => Number(x.babies)||0;
+const platesOf = x => adultsOf(x)+kidsOf(x);
+const peopleOf = x => adultsOf(x)+kidsOf(x)+babiesOf(x);
+const likKey = x => LIK[x.likelihood] ? x.likelihood : 'none';
+function allPaths(){
+  const set = new Set();
+  const add = p => { p = normPath(p); if(!p) return; const parts = p.split('/'); for(let i=1;i<=parts.length;i++) set.add(parts.slice(0,i).join('/')); };
+  data.guests.forEach(x=>add(x.group)); data.groups.forEach(g=>add(g.name));
+  return [...set].sort((a,b)=>a.localeCompare(b,'he'));
+}
+const groupNames = allPaths;
 function syncGroupList(){
   let dl = document.getElementById('grp-list'); if(!dl){ dl = h('datalist',{id:'grp-list'}); document.body.append(dl); }
-  const names = groupNames(); dl.replaceChildren(...names.concat(GROUP_SUGGEST.filter(n=>!names.includes(n))).map(n=>h('option',{value:n})));
+  dl.replaceChildren(...allPaths().map(n=>h('option',{value:n})));
 }
-function askGroup(title, initial, okLabel, cb){
+function askGroup(title, initial, okLabel, cb, hint){
   syncGroupList();
-  const inp = h('input',{type:'text',list:'grp-list',placeholder:'שם הקבוצה'}); inp.value = initial||'';
-  const names = groupNames(); const all = names.concat(GROUP_SUGGEST.filter(n=>!names.includes(n)));
+  const inp = h('input',{type:'text',list:'grp-list',placeholder:'שם'}); inp.value = initial||'';
   const close = () => m.remove();
   const m = h('div',{class:'modal',onclick:e=>{ if(e.target===m) close(); }},
-    h('div',{class:'sheet'}, h('h2',{},title), h('label',{},'שם הקבוצה'), inp,
-      h('div',{class:'chips wrap'}, all.map(n=>h('button',{type:'button',class:'chip',onclick:()=>{ inp.value=n; }},n))),
+    h('div',{class:'sheet'}, h('h2',{},title), h('label',{},hint||'שם'), inp,
+      allPaths().length?h('div',{class:'chips wrap'}, allPaths().map(n=>h('button',{type:'button',class:'chip',onclick:()=>{ inp.value=n; }},showPath(n)))):null,
       h('div',{class:'btns'},
-        h('button',{class:'save',onclick:async()=>{ const v = inp.value.trim(); if(!v){ inp.focus(); return; } close(); try{ await cb(v); }catch(e){ toast('שמירה נכשלה: '+(e.message||e)); } }},okLabel),
+        h('button',{class:'save',onclick:async()=>{ const v = normPath(inp.value); if(!v){ inp.focus(); return; } close(); try{ await cb(v); }catch(e){ toast('שמירה נכשלה: '+(e.message||e)); } }},okLabel),
         h('button',{class:'cancel',onclick:close},'ביטול'))));
   document.body.append(m);
 }
+function askPick(title, options, cb){
+  const close = () => m.remove();
+  const m = h('div',{class:'modal',onclick:e=>{ if(e.target===m) close(); }},
+    h('div',{class:'sheet'}, h('h2',{},title),
+      h('div',{class:'chips wrap'}, options.map(([v,l])=>h('button',{type:'button',class:'chip',onclick:async()=>{ close(); try{ await cb(v); }catch(e){ toast('שמירה נכשלה: '+(e.message||e)); } }},l))),
+      h('div',{class:'btns'}, h('button',{class:'cancel',onclick:close},'ביטול'))));
+  document.body.append(m);
+}
+const LIKOPTS = [['high','🟢 גבוהה'],['mid','🟡 בינונית'],['low','🔴 נמוכה'],['','⚪ לא הוגדר']];
+async function setLik(list, v){ await Promise.all(list.map(x=>save('guests',Object.assign({},x,{likelihood:v})))); toast('הסבירות עודכנה ל־'+list.length+' מוזמנים ✓'); }
+async function remapPaths(map){
+  const ops = [], taken = new Set(), finalG = new Set();
+  data.guests.forEach(x=>{
+    const p = gname(x); if(!p){ return; }
+    const n = map(p); const f = n===undefined ? p : n; finalG.add(f);
+    if (n!==undefined && n!==p) ops.push(save('guests',Object.assign({},x,{group:n})));
+  });
+  data.groups.forEach(g=>{
+    const p = normPath(g.name); const n = map(p); const f = n===undefined ? p : n;
+    if (n===undefined || n===p){ taken.add(p); return; }
+    if (!f || finalG.has(f) || taken.has(f)) ops.push(remove('groups',g.id));
+    else { taken.add(f); ops.push(save('groups',Object.assign({},g,{name:f}))); }
+  });
+  await Promise.all(ops);
+}
+const moveMap = (old,nw) => p => p===old ? nw : p.startsWith(old+'/') ? nw+p.slice(old.length) : undefined;
 function guestRow(x, showGroup){
-  const c = Number(x.count)||1, sel = ui.sel.has(x.id);
+  const sel = ui.sel.has(x.id);
   const sides = {a:'צד שלי',b:'צד שלה',c:'משותף'};
+  const lk = likKey(x);
+  const cell = (label, n, cls) => h('span',{class:(cls||'')+(n?'':' z')}, h('b',{}, n), label);
+  const strip = h('div',{class:'cnt'}, cell('מבוגרים',adultsOf(x)), cell('ילדים',kidsOf(x)), cell('תינוקות',babiesOf(x)), cell('סה״כ',peopleOf(x),'tot'));
   return h('div',{class:'row'+(ui.selMode&&sel?' sel':''),onclick:()=>{ if(ui.selMode){ sel?ui.sel.delete(x.id):ui.sel.add(x.id); render(); } else openForm('guests',x); }},
-    h('div',{class:'top'},h('span',{class:'name'},(ui.selMode?(sel?'☑ ':'☐ '):'')+x.name+(c>1?' (+'+(c-1)+')':'')),h('span',{class:'tag '+(LIKCLS[x.likelihood]||'gray')},LIK[x.likelihood]||'—')),
-    h('div',{class:'meta'},[sides[x.side],showGroup?gname(x):null,x.phone].filter(Boolean).join(' · ')), noteEl('info','📝','הערות',x.notes));
+    h('div',{class:'top'},h('span',{class:'name'},(ui.selMode?(sel?'☑ ':'☐ '):'')+x.name),h('span',{class:'tag '+(LIKCLS[lk]||'gray')},lk==='none'?'לא הוגדר':LIK[lk])),
+    strip,
+    h('div',{class:'meta'},[sides[x.side],showGroup&&gname(x)?showPath(gname(x)):null,x.phone].filter(Boolean).join(' · ')), noteEl('info','📝','הערות',x.notes));
+}
+function guestsTable(){
+  const head = ['קטגוריה','שם המוזמן','כמות','ילדים','תינוקות','סבירות','טלפון','הערות'];
+  const rows = data.guests.slice().sort((a,b)=> (gname(a)||'\uffff').localeCompare(gname(b)||'\uffff','he') || String(a.name).localeCompare(String(b.name),'he'))
+    .map(x=>[gname(x), x.name||'', adultsOf(x), kidsOf(x)||'', babiesOf(x)||'', LIK[x.likelihood]||'', x.phone||'', String(x.notes||'').replace(/\s*\n\s*/g,' / ')]);
+  return [head].concat(rows);
+}
+function downloadText(name, text, type){
+  const a = h('a',{href:URL.createObjectURL(new Blob([text],{type:type||'text/plain;charset=utf-8'})),download:name});
+  document.body.append(a); a.click(); setTimeout(()=>a.remove(),500);
+}
+function openExport(){
+  const rows = guestsTable();
+  const cell = (v,sep) => { v = String(v); return (v.includes(sep)||v.includes('"')||v.includes('\n')) ? '"'+v.replace(/"/g,'""')+'"' : v; };
+  const tsv = rows.map(r=>r.map(v=>cell(v,'\t')).join('\t')).join('\n');
+  const csv = '\ufeff'+rows.map(r=>r.map(v=>cell(v,',')).join(',')).join('\r\n');
+  const ta = h('textarea',{rows:8,readonly:true,style:'width:100%;direction:ltr;font-size:12px'}); ta.value = tsv;
+  const close = () => m.remove();
+  const m = h('div',{class:'modal',onclick:e=>{ if(e.target===m) close(); }},
+    h('div',{class:'sheet'}, h('h2',{},'ייצוא המוזמנים (גיבוי / Sheets)'),
+      h('div',{class:'meta'},(rows.length-1)+' רשומות. לחצו על ״העתקה״, פתחו גיליון, סמנו תא A1 והדביקו.'),
+      ta,
+      h('div',{class:'btns'},
+        h('button',{class:'save',onclick:async e=>{ const b=e.currentTarget; try{ await navigator.clipboard.writeText(tsv); b.textContent='הועתק ✓'; }catch(err){ ta.focus(); ta.select(); ta.setSelectionRange(0,tsv.length); b.textContent='סומן, לחצו העתק'; } }},'📋 העתקה'),
+        h('button',{class:'cancel',onclick:()=>downloadText('מוזמנים.csv',csv,'text/csv;charset=utf-8')},'⬇️ קובץ CSV'),
+        h('button',{class:'cancel',onclick:close},'סגירה'))));
+  document.body.append(m);
+}
+
+/* ---- import from Excel / Sheets ---- */
+function parseTable(text){
+  text = String(text||'').replace(/^\ufeff/,'');
+  const first = text.split('\n')[0]||'';
+  const sep = first.includes('\t') ? '\t' : first.includes(';') && !first.includes(',') ? ';' : first.includes(',') ? ',' : '\t';
+  const rows = []; let row = [], cur = '', q = false;
+  for (let i=0;i<text.length;i++){
+    const c = text[i];
+    if (q){ if (c==='"'){ if (text[i+1]==='"'){ cur+='"'; i++; } else q=false; } else cur+=c; }
+    else if (c==='"' && cur==='') q = true;
+    else if (c===sep){ row.push(cur); cur=''; }
+    else if (c==='\n'){ row.push(cur); rows.push(row); row=[]; cur=''; }
+    else if (c==='\r'){}
+    else cur+=c;
+  }
+  if (cur!=='' || row.length){ row.push(cur); rows.push(row); }
+  return rows.filter(r=>r.some(c=>String(c).trim()!==''));
+}
+function importGuests(text, parent){
+  const rows = parseTable(text), out = {guests:[], warns:[], folders:new Set()};
+  if (!rows.length) return out;
+  const norm = v => String(v||'').trim();
+  const head = rows[0].map(norm);
+  const find = (...keys) => head.findIndex(c=>keys.some(k=>c.includes(k)));
+  const isHead = head.some(c=>/שם|קטגור|כמות|ילד|תינוק/.test(c));
+  const col = isHead ? {cat:find('קטגור','קבוצ','תיקי'), name:find('שם'), cnt:find('כמות'), kids:find('ילד'), babies:find('תינוק'), lik:find('סבירות'), phone:find('טלפון'), notes:find('הערות')}
+                     : {cat:0,name:1,cnt:2,kids:3,babies:4,lik:-1,phone:-1,notes:-1};
+  const num = v => { const n = parseFloat(String(v||'').replace(/[^\d.]/g,'')); return isNaN(n)?0:Math.round(n); };
+  let lastCat = '';
+  rows.slice(isHead?1:0).forEach((r,i)=>{
+    const g = k => col[k]>=0 ? norm(r[col[k]]) : '';
+    const name = g('name'); let cat = g('cat');
+    if (cat) lastCat = cat; else cat = lastCat;
+    if (!name){ if (r.some(c=>norm(c))) out.warns.push('שורה '+(i+(isHead?2:1))+': אין שם, דולגה'); return; }
+    let cnt = num(g('cnt')); if (!cnt){ cnt = 1; out.warns.push('"'+name+'": לא הוזנה כמות, הוגדר 1'); }
+    const lt = g('lik'); const lik = /גבוה/.test(lt)?'high':/בינונ/.test(lt)?'mid':/נמוכ/.test(lt)?'low':'';
+    const path = normPath((parent?parent+'/':'')+cat);
+    if (path){ const parts = path.split('/'); for(let k=1;k<=parts.length;k++) out.folders.add(parts.slice(0,k).join('/')); }
+    out.guests.push({name, group:path, count:cnt, kids:num(g('kids')), babies:num(g('babies')), likelihood:lik, side:'', phone:g('phone'), notes:g('notes')});
+  });
+  return out;
+}
+function openImport(){
+  const ta = h('textarea',{rows:6,placeholder:'הדביקו כאן את הטבלה מאקסל / Sheets (כולל שורת הכותרות), או בחרו קובץ CSV',style:'width:100%;font-size:13px'});
+  const file = h('input',{type:'file',accept:'.csv,.tsv,.txt,text/csv,text/plain'});
+  const parent = h('input',{type:'text',list:'grp-list',placeholder:'לא חובה, למשל: צד חתן'});
+  const rep = h('input',{type:'checkbox'}); rep.checked = true;
+  const prev = h('div',{class:'imp-prev'});
+  const go = h('button',{class:'save'},'ייבוא');
+  let parsed = null;
+  const upd = () => {
+    parsed = importGuests(ta.value, normPath(parent.value));
+    const n = parsed.guests.length;
+    const plates = parsed.guests.reduce((a,x)=>a+x.count+x.kids+x.babies,0), babies = parsed.guests.reduce((a,x)=>a+x.babies,0);
+    prev.replaceChildren(n ? h('div',{},
+      h('b',{},n+' מוזמנים · '+nf(plates)+' אנשים'+(babies?' (מתוכם '+nf(babies)+' תינוקות)':'')+' · '+parsed.folders.size+' תיקיות'),
+      h('div',{class:'meta'}, parsed.guests.slice(0,4).map(x=>(x.group?showPath(x.group)+': ':'')+x.name+' ('+x.count+(x.kids?'+'+x.kids+' ילדים':'')+(x.babies?'+'+x.babies+' תינוקות':'')+')').join(' | ')+(n>4?' …':'')),
+      parsed.warns.length?h('div',{class:'meta',style:'color:var(--lo)'}, parsed.warns.slice(0,4).join(' · ')+(parsed.warns.length>4?' ועוד '+(parsed.warns.length-4):'')):null) : h('div',{class:'meta'},'עדיין אין נתונים לייבוא'));
+    go.textContent = rep.checked ? 'ייבוא והחלפת כל המוזמנים' : 'ייבוא והוספה'; delete go.dataset.sure;
+  };
+  ta.addEventListener('input',upd); parent.addEventListener('input',upd); rep.addEventListener('change',upd);
+  file.addEventListener('change',async()=>{ const f = file.files[0]; if(!f) return; ta.value = await f.text(); upd(); });
+  const close = () => m.remove();
+  go.addEventListener('click',async()=>{
+    if(!parsed || !parsed.guests.length){ ta.focus(); return; }
+    const old = data.guests.slice(), oldG = data.groups.slice();
+    if (rep.checked && old.length && !go.dataset.sure){ go.dataset.sure = 1; go.textContent = 'בטוח? יימחקו '+old.length+' מוזמנים קיימים. לחצו שוב'; return; }
+    close(); toast('מייבא…');
+    try{
+      const items = parsed.guests.map((x,i)=>Object.assign({id:newId()+i},x));
+      for (let i=0;i<items.length;i+=25) await Promise.all(items.slice(i,i+25).map(x=>save('guests',x)));
+      if (rep.checked){
+        for (let i=0;i<old.length;i+=25) await Promise.all(old.slice(i,i+25).map(x=>remove('guests',x.id)));
+        await Promise.all(oldG.map(g=>remove('groups',g.id)));
+      }
+      ui.filter='all'; ui.gview='groups'; ui.gopen={};
+      toast('יובאו '+items.length+' מוזמנים ✓');
+    }catch(e){ toast('הייבוא נכשל: '+(e.message||e)); }
+  });
+  const m = h('div',{class:'modal',onclick:e=>{ if(e.target===m) close(); }},
+    h('div',{class:'sheet'}, h('h2',{},'📥 ייבוא מוזמנים מאקסל'),
+      noteEl('info','ℹ️','איך','בטבלה: קטגוריה, שם המוזמן, כמות, ילדים, תינוקות. אפשר גם עמודות סבירות, טלפון והערות. כמות = מבוגרים. אפשר לכתוב תיקיות מקוננות בעמודת הקטגוריה עם סלאש, למשל: צד חתן/משפחה משה'),
+      h('label',{},'הדבקת הטבלה'), ta,
+      h('label',{},'או קובץ CSV'), file,
+      h('label',{},'הוספת הכול בתוך תיקיית אב (לא חובה)'), parent,
+      h('label',{style:'display:flex;align-items:center;gap:8px;color:var(--ink)'}, rep, 'להחליף את כל המוזמנים הקיימים'),
+      prev,
+      h('div',{class:'btns'}, go, h('button',{class:'cancel',onclick:close},'ביטול'))));
+  document.body.append(m); upd();
+}
+
+/* ---- folder tree ---- */
+function buildTree(list){
+  const nodes = new Map();
+  const get = p => { if(!nodes.has(p)) nodes.set(p,{path:p,kids:[],guests:[]}); return nodes.get(p); };
+  get('');
+  if (ui.filter==='all') allPaths().forEach(p=>get(p));
+  list.forEach(x=>{ const p = gname(x); get(p).guests.push(x); if(p){ const parts = p.split('/'); for(let i=1;i<=parts.length;i++) get(parts.slice(0,i).join('/')); } });
+  nodes.forEach(n=>{ if(n.path) get(parentOf(n.path)).kids.push(n); });
+  const agg = n => {
+    n.kids.sort((a,b)=>a.path.localeCompare(b.path,'he'));
+    n.n = n.guests.length; n.plates = n.guests.reduce((a,x)=>a+peopleOf(x),0); n.babies = n.guests.reduce((a,x)=>a+babiesOf(x),0);
+    n.dots = {high:0,mid:0,low:0,none:0}; n.guests.forEach(x=>{ n.dots[likKey(x)] += peopleOf(x); });
+    n.kids.forEach(k=>{ agg(k); n.n+=k.n; n.plates+=k.plates; n.babies+=k.babies; for(const t in n.dots) n.dots[t]+=k.dots[t]; });
+    n.sub = n.guests.slice(); n.kids.forEach(k=>n.sub.push(...k.sub));
+    return n;
+  };
+  return agg(get(''));
+}
+function folderEl(n){
+  const k = n.path, virt = !k, title = virt ? 'ללא קבוצה' : leafOf(k);
+  const key = virt ? '(none)' : k, open = !!ui.gopen[key];
+  const dots = [['high','hi'],['mid','mid'],['low','lo'],['none','gray']].map(([t,c])=>n.dots[t]?h('span',{class:'gd'},h('i',{class:c}),nf(n.dots[t])):null);
+  const box = h('div',{class:'folder'+(open?' open':'')},
+    h('div',{class:'fhead',onclick:()=>{ ui.gopen[key]=!open; render(); }},
+      h('span',{class:'arrow'},open?'▾':'◂'), h('span',{class:'fname'},(open?'📂 ':'📁 ')+title),
+      h('span',{class:'fcount'},'סה״כ '+nf(n.plates)), h('span',{class:'gds'},dots)));
+  if (!open) return box;
+  const subList = virt ? n.guests : n.sub;
+  const btn = (label, fn) => h('button',{class:'chip',onclick:fn},label);
+  const parent = parentOf(k);
+  const acts = h('div',{class:'facts'},
+    !virt?btn('✏️ שינוי שם',()=>askGroup('שינוי שם התיקייה',leafOf(k),'שמירה',async v=>{
+      const nw = (parent?parent+'/':'')+v.replace(/\//g,'-'); if(nw===k) return;
+      await remapPaths(moveMap(k,nw)); ui.gopen[nw]=true; toast('שם התיקייה עודכן ✓');
+    },'שם התיקייה')):null,
+    !virt?btn('📁 תיקיית משנה',()=>askGroup('תיקיית משנה בתוך "'+leafOf(k)+'"','','יצירה',async v=>{
+      const p = k+'/'+v; if(!allPaths().includes(p)) await save('groups',{id:newId(),name:p}); ui.gopen[k]=true; ui.gopen[p]=true; toast('התיקייה נוצרה ✓');
+    },'שם תיקיית המשנה')):null,
+    !virt?btn('📂 העברת תיקייה',()=>{
+      const opts = [['','🏠 ראשי (בלי תיקיית אב)']].concat(allPaths().filter(p=>!inSub(p,k)).map(p=>[p,'📁 '+showPath(p)]));
+      askPick('להעביר את "'+leafOf(k)+'" לתוך…', opts, async dest=>{
+        const nw = (dest?dest+'/':'')+leafOf(k); if(nw===k) return;
+        await remapPaths(moveMap(k,nw)); if(dest) ui.gopen[dest]=true; ui.gopen[nw]=true; toast('התיקייה הועברה ✓');
+      });
+    }):null,
+    btn('➕ מוזמן לתיקייה',()=>openForm('guests',null,k?{group:k}:{})),
+    subList.length?btn('🎯 סבירות לכולם',()=>askPick('סבירות ל־'+subList.length+' מוזמנים'+(virt?'':' (כולל תתי־תיקיות)'), LIKOPTS, v=>setLik(subList,v))):null,
+    ui.selMode&&subList.length?btn('☑ בחירת הכול',()=>{ const all = subList.every(x=>ui.sel.has(x.id)); subList.forEach(x=>all?ui.sel.delete(x.id):ui.sel.add(x.id)); render(); }):null,
+    !virt?btn('🗑️ מחיקת תיקייה',e=>{
+      const b = e.currentTarget; if(!b.dataset.sure){ b.dataset.sure=1; b.textContent='בטוח? התוכן יעבור '+(parent?'לתיקיית האב':'לראשי'); return; }
+      (async()=>{ try{
+        await remapPaths(p=>p===k ? parent : p.startsWith(k+'/') ? (parent?parent+'/':'')+p.slice(k.length+1) : undefined);
+        delete ui.gopen[key]; toast('התיקייה נמחקה');
+      }catch(err){ toast('מחיקה נכשלה'); } })();
+    }):null);
+  box.append(acts);
+  if (!virt) n.kids.forEach(c=>box.append(h('div',{class:'sub'},folderEl(c))));
+  if (n.guests.length) box.append(...n.guests.map(x=>guestRow(x,false)));
+  else if (!n.kids.length) box.append(h('div',{class:'empty',style:'padding:10px'},'התיקייה ריקה. אפשר להוסיף מוזמן, או להעביר אליה דרך ״בחירה והעברה״'));
+  return box;
 }
 function renderGuests(root){
-  const g = data.guests;
-  const cnt = x => Number(x.count)||1;
-  const sum = k => g.filter(x=>x.likelihood===k).reduce((a,x)=>a+cnt(x),0);
-  const total = g.reduce((a,x)=>a+cnt(x),0);
+  const g = data.guests, st = guestStats();
+  const babies = g.reduce((a,x)=>a+babiesOf(x),0);
+  const pe = k => g.filter(x=>likKey(x)===k).reduce((a,x)=>a+peopleOf(x),0);
   root.append(h('div',{class:'stats'},
-    h('div',{class:'stat'},h('b',{},nf(total)),h('span',{},'סה״כ מוזמנים')),
-    ['high','mid','low'].map(k=>h('div',{class:'stat'},h('b',{style:'color:var(--'+LIKCLS[k]+')'},nf(sum(k))),h('span',{},LIK[k]))),
-    h('div',{class:'stat'},h('b',{},nf(sum('high')+Math.round(sum('mid')*0.6))),h('span',{},'הערכת הגעה (גבוהה + 60% בינונית)'))));
+    h('div',{class:'stat'},h('b',{},nf(g.reduce((a,x)=>a+peopleOf(x),0))),h('span',{},'סה״כ אנשים')),
+    ['high','mid','low'].map(k=>h('div',{class:'stat'},h('b',{style:'color:var(--'+LIKCLS[k]+')'},nf(pe(k))),h('span',{},LIK[k]))),
+    pe('none')?h('div',{class:'stat'},h('b',{style:'color:var(--mute)'},nf(pe('none'))),h('span',{},'לא הוגדר')):null,
+    babies?h('div',{class:'stat'},h('b',{},nf(babies)),h('span',{},'מתוכם תינוקות')):null,
+    h('div',{class:'stat'},h('b',{},nf(st.expected)),h('span',{},'הערכת הגעה למנות (גבוהה + 60% בינונית, בלי תינוקות)'))));
   root.append(h('div',{class:'chips'},
-    [['all','הכול'],['high','גבוהה'],['mid','בינונית'],['low','נמוכה']].map(([k,l])=>h('button',{class:'chip'+(ui.filter===k?' on':''),onclick:()=>{ui.filter=k;render();}},l))));
+    [['all','הכול'],['high','גבוהה'],['mid','בינונית'],['low','נמוכה'],['none','לא הוגדר']].map(([k,l])=>h('button',{class:'chip'+(ui.filter===k?' on':''),onclick:()=>{ui.filter=k;render();}},l))));
   root.append(h('div',{class:'chips'},
-    h('button',{class:'chip'+(ui.gview==='groups'?' on':''),onclick:()=>{ui.gview='groups';render();}},'📁 לפי קבוצות'),
+    h('button',{class:'chip'+(ui.gview==='groups'?' on':''),onclick:()=>{ui.gview='groups';render();}},'📁 לפי תיקיות'),
     h('button',{class:'chip'+(ui.gview==='list'?' on':''),onclick:()=>{ui.gview='list';render();}},'📋 רשימה אחת'),
     h('button',{class:'chip'+(ui.selMode?' on':''),onclick:()=>{ui.selMode=!ui.selMode; ui.sel=new Set(); render();}},ui.selMode?'✖ יציאה מבחירה':'☑ בחירה והעברה')));
+  root.append(h('div',{class:'chips'},
+    h('button',{class:'chip',onclick:openImport},'📥 ייבוא מאקסל'),
+    h('button',{class:'chip',onclick:openExport},'📤 ייצוא / גיבוי')));
   if (ui.gview==='groups') root.append(h('div',{class:'chips'}, h('button',{class:'chip pri',onclick:()=>askGroup('תיקייה חדשה','','יצירת תיקייה',async v=>{
-    if(!groupNames().includes(v)) await save('groups',{id:newId(),name:v});
-    ui.gopen[v]=true; toast('התיקייה נוצרה ✓');
-  })},'➕ תיקייה חדשה')));
-  const list = g.filter(x=>ui.filter==='all'||x.likelihood===ui.filter).sort((a,b)=>String(a.name).localeCompare(String(b.name),'he'));
-  if(!list.length && !(ui.gview==='groups' && ui.filter==='all' && groupNames().length)) root.append(h('div',{class:'empty'},'עוד אין מוזמנים כאן. לחצו על + להוספה'));
+    if(!allPaths().includes(v)) await save('groups',{id:newId(),name:v});
+    v.split('/').forEach((_,i,a)=>{ ui.gopen[a.slice(0,i+1).join('/')]=true; }); toast('התיקייה נוצרה ✓');
+  },'שם התיקייה (אפשר מקונן עם סלאש: צד חתן/משפחה)')},'➕ תיקייה חדשה')));
+  const list = g.filter(x=>ui.filter==='all'||likKey(x)===ui.filter).sort((a,b)=>String(a.name).localeCompare(String(b.name),'he'));
+  if(!list.length && !(ui.gview==='groups' && ui.filter==='all' && allPaths().length)) root.append(h('div',{class:'empty'},'עוד אין מוזמנים כאן. לחצו על + להוספה, או על ״ייבוא מאקסל״'));
   if (ui.gview==='list'){
     list.forEach(x=>root.append(guestRow(x,true)));
   } else {
-    const by = new Map(); list.forEach(x=>{ const k = gname(x); if(!by.has(k)) by.set(k,[]); by.get(k).push(x); });
-    if (ui.filter==='all') groupNames().forEach(n=>{ if(!by.has(n)) by.set(n,[]); });
-    const keys = [...by.keys()].sort((a,b)=> a===''?1 : b===''?-1 : a.localeCompare(b,'he'));
-    keys.forEach(k=>{
-      const arr = by.get(k), title = k||'ללא קבוצה', open = !!ui.gopen[title];
-      const people = arr.reduce((a,x)=>a+cnt(x),0);
-      const dots = ['high','mid','low'].map(l=>{ const n = arr.filter(x=>x.likelihood===l).reduce((a,x)=>a+cnt(x),0); return n?h('span',{class:'gd'},h('i',{class:LIKCLS[l]}),nf(n)):null; });
-      const box = h('div',{class:'folder'+(open?' open':'')},
-        h('div',{class:'fhead',onclick:()=>{ ui.gopen[title]=!open; render(); }},
-          h('span',{class:'arrow'},open?'▾':'◂'), h('span',{class:'fname'},'📁 '+title), h('span',{class:'fcount'},nf(people)+' אנשים'), h('span',{class:'gds'},dots)));
-      if (open){
-        const acts = h('div',{class:'facts'},
-          k?h('button',{class:'chip',onclick:()=>askGroup('שינוי שם הקבוצה "'+k+'"',k,'שמירה',async v=>{
-            if(v===k) return;
-            const exists = groupNames().includes(v);
-            const docs = data.groups.filter(g=>(g.name||'').trim()===k);
-            await Promise.all(data.guests.filter(x=>gname(x)===k).map(x=>save('guests',Object.assign({},x,{group:v}))));
-            if (exists) await Promise.all(docs.map(g=>remove('groups',g.id)));
-            else await Promise.all(docs.map(g=>save('groups',Object.assign({},g,{name:v}))));
-            ui.gopen[v]=true; delete ui.gopen[title]; toast('שם הקבוצה עודכן ✓');
-          })},'✏️ שינוי שם'):null,
-          h('button',{class:'chip',onclick:()=>openForm('guests',null,k?{group:k}:{})},'➕ הוספה לקבוצה'),
-          k?h('button',{class:'chip',onclick:e=>{ const b=e.currentTarget; if(!b.dataset.sure){ b.dataset.sure=1; b.textContent=arr.length?'בטוח? '+arr.length+' רשומות יעברו ל״ללא קבוצה״':'בטוח? לחצו שוב'; return; }
-            (async()=>{ try{ await Promise.all(data.guests.filter(x=>gname(x)===k).map(x=>save('guests',Object.assign({},x,{group:''})))); await Promise.all(data.groups.filter(g=>(g.name||'').trim()===k).map(g=>remove('groups',g.id))); delete ui.gopen[title]; toast('התיקייה נמחקה'); }catch(err){ toast('מחיקה נכשלה'); } })(); }},'🗑️ מחיקת תיקייה'):null,
-          ui.selMode?h('button',{class:'chip',onclick:()=>{ const all = arr.every(x=>ui.sel.has(x.id)); arr.forEach(x=>all?ui.sel.delete(x.id):ui.sel.add(x.id)); render(); }},'☑ בחירת כל הקבוצה'):null);
-        box.append(acts, ...(arr.length?arr.map(x=>guestRow(x,false)):[h('div',{class:'empty',style:'padding:10px'},'התיקייה ריקה. אפשר להוסיף מוזמן, או להעביר אליה דרך ״בחירה והעברה״')]));
-      }
-      root.append(box);
-    });
+    const tree = buildTree(list);
+    tree.kids.forEach(c=>root.append(folderEl(c)));
+    if (tree.guests.length) root.append(folderEl(tree));
   }
   if (ui.selMode){
     root.append(h('div',{style:'height:70px'}));
@@ -360,12 +566,17 @@ function renderGuests(root){
       h('span',{},'נבחרו '+ui.sel.size),
       h('button',{class:'chip pri',onclick:()=>{
         if(!ui.sel.size){ toast('לא נבחרו מוזמנים'); return; }
-        askGroup('העברת '+ui.sel.size+' מוזמנים לקבוצה','','העברה',async v=>{
+        askGroup('העברת '+ui.sel.size+' מוזמנים לתיקייה','','העברה',async v=>{
           const ids = [...ui.sel];
           await Promise.all(ids.map(id=>{ const x = data.guests.find(q=>q.id===id); return x?save('guests',Object.assign({},x,{group:v})):null; }));
-          ui.gopen[v]=true; ui.sel=new Set(); toast('הועברו ל־'+v+' ✓');
-        });
-      }},'📁 העברה לקבוצה'),
+          if(!allPaths().includes(v)) await save('groups',{id:newId(),name:v});
+          v.split('/').forEach((_,i,a)=>{ ui.gopen[a.slice(0,i+1).join('/')]=true; }); ui.sel=new Set(); toast('הועברו ל־'+showPath(v)+' ✓');
+        },'שם התיקייה');
+      }},'📁 העברה'),
+      h('button',{class:'chip pri',onclick:()=>{
+        if(!ui.sel.size){ toast('לא נבחרו מוזמנים'); return; }
+        askPick('סבירות ל־'+ui.sel.size+' מוזמנים', LIKOPTS, async v=>{ await setLik([...ui.sel].map(id=>data.guests.find(q=>q.id===id)).filter(Boolean), v); ui.sel=new Set(); });
+      }},'🎯 סבירות'),
       h('button',{class:'chip',onclick:()=>{ ui.selMode=false; ui.sel=new Set(); render(); }},'ביטול')));
   }
 }

@@ -1,5 +1,5 @@
 // שומר את קבצי האפליקציה כדי שתיפתח גם בלי רשת. הנתונים עצמם נשמרים על ידי פיירבייס.
-const CACHE = 'wedding-v1';
+const CACHE = 'wedding-v2';
 const SHELL = ['./', 'index.html', 'app.js', 'style.css', 'firebase-config.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {
@@ -14,7 +14,7 @@ self.addEventListener('fetch', e => {
   if (!ok) return;
   // קודם הרשת (כדי לקבל עדכונים), ואם אין רשת – מהמטמון
   e.respondWith(
-    fetch(e.request).then(r => {
+    fetch(e.request, url.origin === location.origin ? {cache:'no-cache'} : undefined).then(r => {
       const copy = r.clone();
       caches.open(CACHE).then(c => c.put(e.request, copy));
       return r;

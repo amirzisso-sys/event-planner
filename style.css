@@ -104,3 +104,14 @@ input[type=checkbox]{width:auto;transform:scale(1.4);margin:6px}
 .row.sel{border-color:var(--acc);background:var(--acc2)}
 .chips.wrap{flex-wrap:wrap;overflow:visible}
 .selbar{position:fixed;left:0;right:0;bottom:calc(66px + env(safe-area-inset-bottom));z-index:6;display:flex;gap:8px;align-items:center;justify-content:center;background:var(--card);border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:10px}
+
+.sub{margin-inline-start:12px;margin-top:8px;border-inline-start:2px solid var(--line);padding-inline-start:6px}
+.imp-prev{background:var(--acc2);border-radius:10px;padding:10px;margin-top:10px;font-size:13px}
+.sheet input[type=file]{width:100%;margin:6px 0}
+
+.cnt{display:flex;gap:6px;margin-top:8px}
+.cnt span{flex:1;text-align:center;background:var(--acc2);border-radius:8px;padding:5px 2px;font-size:11px;color:var(--mute);line-height:1.2}
+.cnt b{display:block;font-size:17px;color:var(--ink)}
+.cnt .z b{color:var(--mute);font-weight:400}
+.cnt .tot{background:var(--acc);color:#fff}
+.cnt .tot b{color:#fff}
