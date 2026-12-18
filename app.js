@@ -19,7 +19,7 @@ const SCHEMA = {
     {k:'count',l:'מספר אנשים (איתו/איתה)',t:'number',def:1},
     {k:'likelihood',l:'סבירות הגעה',t:'select',o:LIK,def:'high'},
     {k:'side',l:'צד',t:'select',o:{a:'צד שלי',b:'צד שלה',c:'משותף'},def:'a'},
-    {k:'group',l:'קבוצה (משפחה, חברים, עבודה…)',t:'text'},
+    {k:'group',l:'קבוצה (תיקייה) — בחרו או הקלידו חדשה',t:'group'},
     {k:'phone',l:'טלפון',t:'tel'},
     {k:'notes',l:'הערות',t:'textarea'}]},
   costs:{one:'הוצאה', fields:[
@@ -62,10 +62,11 @@ const SCHEMA = {
     {k:'done',l:'בוצע',t:'check'},
     {k:'notes',l:'הערות',t:'textarea'}]}
 };
+SCHEMA.groups = {one:'תיקייה', fields:[{k:'name',l:'שם התיקייה',t:'text',req:1}]};
 const TABS = [['guests','🧑‍🤝‍🧑','מוזמנים'],['costs','💰','עלויות'],['venues','🏛️','אולמות'],['tasks','✅','משימות'],['dates','📅','תאריכים']];
 
-const data = {guests:[],costs:[],venues:[],tasks:[],dates:[]};
-const ui = {tab:'guests', filter:'all', tfilter:'open', db:null, ready:{}};
+const data = {guests:[],costs:[],venues:[],tasks:[],dates:[],groups:[]};
+const ui = {tab:'guests', filter:'all', tfilter:'open', db:null, ready:{}, gview:'groups', gopen:{}, selMode:false, sel:new Set()};
 const $ = s => document.querySelector(s);
 function h(tag, props, ...kids){
   const e = document.createElement(tag);
@@ -211,10 +212,11 @@ function guestStats(){
 }
 
 /* ---------- form modal ---------- */
-function openForm(col, item){
+function openForm(col, item, preset){
   const sc = SCHEMA[col]; const isNew = !item;
   const obj = Object.assign({}, item || {id:newId()});
   if (isNew) sc.fields.forEach(f => { if (f.def!==undefined) obj[f.k]=f.def; });
+  if (isNew && preset) Object.assign(obj, preset);
   const inputs = {};
   const body = sc.fields.map(f=>{
     let el;
@@ -242,6 +244,7 @@ function openForm(col, item){
       draw();
       el.getValue = () => rows.filter(r=>String(r.n).trim()||Number(r.a)).map(r=>({n:String(r.n).trim(), a:Number(r.a)||0}));
     }
+    else if (f.t==='group'){ syncGroupList(); el = h('input',{type:'text',list:'grp-list',placeholder:'למשל: משפחה של אבא'}); el.value = obj[f.k] ?? ''; }
     else { el = h('input',{type:f.t, inputmode:f.t==='number'?'decimal':undefined}); el.value = obj[f.k] ?? ''; }
     inputs[f.k]=el;
     return [h('label',{},f.l), el];
@@ -255,6 +258,7 @@ function openForm(col, item){
           for (const f of sc.fields){
             const el=inputs[f.k]; let v = f.t==='check'?el.checked : f.t==='multi' ? [...el.querySelectorAll('input:checked')].map(i=>i.value) : f.t==='items' ? el.getValue() : el.value;
             if (f.t==='number') v = v===''?null:Number(v);
+            if (f.t==='group') v = String(v||'').trim();
             obj[f.k]=v;
             if (f.req && !v){ el.focus(); return; }
           }
@@ -269,22 +273,101 @@ function openForm(col, item){
 }
 
 /* ---------- views ---------- */
+const GROUP_SUGGEST = [];
+const gname = x => (x.group||'').trim();
+function groupNames(){ const set = new Set(); data.guests.forEach(x=>{ if(gname(x)) set.add(gname(x)); }); data.groups.forEach(x=>{ if((x.name||'').trim()) set.add(x.name.trim()); }); return [...set].sort((a,b)=>a.localeCompare(b,'he')); }
+function syncGroupList(){
+  let dl = document.getElementById('grp-list'); if(!dl){ dl = h('datalist',{id:'grp-list'}); document.body.append(dl); }
+  const names = groupNames(); dl.replaceChildren(...names.concat(GROUP_SUGGEST.filter(n=>!names.includes(n))).map(n=>h('option',{value:n})));
+}
+function askGroup(title, initial, okLabel, cb){
+  syncGroupList();
+  const inp = h('input',{type:'text',list:'grp-list',placeholder:'שם הקבוצה'}); inp.value = initial||'';
+  const names = groupNames(); const all = names.concat(GROUP_SUGGEST.filter(n=>!names.includes(n)));
+  const close = () => m.remove();
+  const m = h('div',{class:'modal',onclick:e=>{ if(e.target===m) close(); }},
+    h('div',{class:'sheet'}, h('h2',{},title), h('label',{},'שם הקבוצה'), inp,
+      h('div',{class:'chips wrap'}, all.map(n=>h('button',{type:'button',class:'chip',onclick:()=>{ inp.value=n; }},n))),
+      h('div',{class:'btns'},
+        h('button',{class:'save',onclick:async()=>{ const v = inp.value.trim(); if(!v){ inp.focus(); return; } close(); try{ await cb(v); }catch(e){ toast('שמירה נכשלה: '+(e.message||e)); } }},okLabel),
+        h('button',{class:'cancel',onclick:close},'ביטול'))));
+  document.body.append(m);
+}
+function guestRow(x, showGroup){
+  const c = Number(x.count)||1, sel = ui.sel.has(x.id);
+  const sides = {a:'צד שלי',b:'צד שלה',c:'משותף'};
+  return h('div',{class:'row'+(ui.selMode&&sel?' sel':''),onclick:()=>{ if(ui.selMode){ sel?ui.sel.delete(x.id):ui.sel.add(x.id); render(); } else openForm('guests',x); }},
+    h('div',{class:'top'},h('span',{class:'name'},(ui.selMode?(sel?'☑ ':'☐ '):'')+x.name+(c>1?' (+'+(c-1)+')':'')),h('span',{class:'tag '+(LIKCLS[x.likelihood]||'gray')},LIK[x.likelihood]||'—')),
+    h('div',{class:'meta'},[sides[x.side],showGroup?gname(x):null,x.phone].filter(Boolean).join(' · ')), noteEl('info','📝','הערות',x.notes));
+}
 function renderGuests(root){
   const g = data.guests;
-  const sum = k => g.filter(x=>x.likelihood===k).reduce((a,x)=>a+(Number(x.count)||1),0);
-  const total = g.reduce((a,x)=>a+(Number(x.count)||1),0);
+  const cnt = x => Number(x.count)||1;
+  const sum = k => g.filter(x=>x.likelihood===k).reduce((a,x)=>a+cnt(x),0);
+  const total = g.reduce((a,x)=>a+cnt(x),0);
   root.append(h('div',{class:'stats'},
     h('div',{class:'stat'},h('b',{},nf(total)),h('span',{},'סה״כ מוזמנים')),
     ['high','mid','low'].map(k=>h('div',{class:'stat'},h('b',{style:'color:var(--'+LIKCLS[k]+')'},nf(sum(k))),h('span',{},LIK[k]))),
     h('div',{class:'stat'},h('b',{},nf(sum('high')+Math.round(sum('mid')*0.6))),h('span',{},'הערכת הגעה (גבוהה + 60% בינונית)'))));
-  const sides = {a:'צד שלי',b:'צד שלה',c:'משותף'};
   root.append(h('div',{class:'chips'},
     [['all','הכול'],['high','גבוהה'],['mid','בינונית'],['low','נמוכה']].map(([k,l])=>h('button',{class:'chip'+(ui.filter===k?' on':''),onclick:()=>{ui.filter=k;render();}},l))));
+  root.append(h('div',{class:'chips'},
+    h('button',{class:'chip'+(ui.gview==='groups'?' on':''),onclick:()=>{ui.gview='groups';render();}},'📁 לפי קבוצות'),
+    h('button',{class:'chip'+(ui.gview==='list'?' on':''),onclick:()=>{ui.gview='list';render();}},'📋 רשימה אחת'),
+    h('button',{class:'chip'+(ui.selMode?' on':''),onclick:()=>{ui.selMode=!ui.selMode; ui.sel=new Set(); render();}},ui.selMode?'✖ יציאה מבחירה':'☑ בחירה והעברה')));
+  if (ui.gview==='groups') root.append(h('div',{class:'chips'}, h('button',{class:'chip pri',onclick:()=>askGroup('תיקייה חדשה','','יצירת תיקייה',async v=>{
+    if(!groupNames().includes(v)) await save('groups',{id:newId(),name:v});
+    ui.gopen[v]=true; toast('התיקייה נוצרה ✓');
+  })},'➕ תיקייה חדשה')));
   const list = g.filter(x=>ui.filter==='all'||x.likelihood===ui.filter).sort((a,b)=>String(a.name).localeCompare(String(b.name),'he'));
-  if(!list.length) root.append(h('div',{class:'empty'},'עוד אין מוזמנים כאן. לחצו על + להוספה'));
-  list.forEach(x=>root.append(h('div',{class:'row',onclick:()=>openForm('guests',x)},
-    h('div',{class:'top'},h('span',{class:'name'},x.name+((Number(x.count)||1)>1?' (+'+((Number(x.count)||1)-1)+')':'')),h('span',{class:'tag '+(LIKCLS[x.likelihood]||'gray')},LIK[x.likelihood]||'—')),
-    h('div',{class:'meta'},[sides[x.side],x.group,x.phone].filter(Boolean).join(' · ')), noteEl('info','📝','הערות',x.notes))));
+  if(!list.length && !(ui.gview==='groups' && ui.filter==='all' && groupNames().length)) root.append(h('div',{class:'empty'},'עוד אין מוזמנים כאן. לחצו על + להוספה'));
+  if (ui.gview==='list'){
+    list.forEach(x=>root.append(guestRow(x,true)));
+  } else {
+    const by = new Map(); list.forEach(x=>{ const k = gname(x); if(!by.has(k)) by.set(k,[]); by.get(k).push(x); });
+    if (ui.filter==='all') groupNames().forEach(n=>{ if(!by.has(n)) by.set(n,[]); });
+    const keys = [...by.keys()].sort((a,b)=> a===''?1 : b===''?-1 : a.localeCompare(b,'he'));
+    keys.forEach(k=>{
+      const arr = by.get(k), title = k||'ללא קבוצה', open = !!ui.gopen[title];
+      const people = arr.reduce((a,x)=>a+cnt(x),0);
+      const dots = ['high','mid','low'].map(l=>{ const n = arr.filter(x=>x.likelihood===l).reduce((a,x)=>a+cnt(x),0); return n?h('span',{class:'gd'},h('i',{class:LIKCLS[l]}),nf(n)):null; });
+      const box = h('div',{class:'folder'+(open?' open':'')},
+        h('div',{class:'fhead',onclick:()=>{ ui.gopen[title]=!open; render(); }},
+          h('span',{class:'arrow'},open?'▾':'◂'), h('span',{class:'fname'},'📁 '+title), h('span',{class:'fcount'},nf(people)+' אנשים'), h('span',{class:'gds'},dots)));
+      if (open){
+        const acts = h('div',{class:'facts'},
+          k?h('button',{class:'chip',onclick:()=>askGroup('שינוי שם הקבוצה "'+k+'"',k,'שמירה',async v=>{
+            if(v===k) return;
+            const exists = groupNames().includes(v);
+            const docs = data.groups.filter(g=>(g.name||'').trim()===k);
+            await Promise.all(data.guests.filter(x=>gname(x)===k).map(x=>save('guests',Object.assign({},x,{group:v}))));
+            if (exists) await Promise.all(docs.map(g=>remove('groups',g.id)));
+            else await Promise.all(docs.map(g=>save('groups',Object.assign({},g,{name:v}))));
+            ui.gopen[v]=true; delete ui.gopen[title]; toast('שם הקבוצה עודכן ✓');
+          })},'✏️ שינוי שם'):null,
+          h('button',{class:'chip',onclick:()=>openForm('guests',null,k?{group:k}:{})},'➕ הוספה לקבוצה'),
+          k?h('button',{class:'chip',onclick:e=>{ const b=e.currentTarget; if(!b.dataset.sure){ b.dataset.sure=1; b.textContent=arr.length?'בטוח? '+arr.length+' רשומות יעברו ל״ללא קבוצה״':'בטוח? לחצו שוב'; return; }
+            (async()=>{ try{ await Promise.all(data.guests.filter(x=>gname(x)===k).map(x=>save('guests',Object.assign({},x,{group:''})))); await Promise.all(data.groups.filter(g=>(g.name||'').trim()===k).map(g=>remove('groups',g.id))); delete ui.gopen[title]; toast('התיקייה נמחקה'); }catch(err){ toast('מחיקה נכשלה'); } })(); }},'🗑️ מחיקת תיקייה'):null,
+          ui.selMode?h('button',{class:'chip',onclick:()=>{ const all = arr.every(x=>ui.sel.has(x.id)); arr.forEach(x=>all?ui.sel.delete(x.id):ui.sel.add(x.id)); render(); }},'☑ בחירת כל הקבוצה'):null);
+        box.append(acts, ...(arr.length?arr.map(x=>guestRow(x,false)):[h('div',{class:'empty',style:'padding:10px'},'התיקייה ריקה. אפשר להוסיף מוזמן, או להעביר אליה דרך ״בחירה והעברה״')]));
+      }
+      root.append(box);
+    });
+  }
+  if (ui.selMode){
+    root.append(h('div',{style:'height:70px'}));
+    root.append(h('div',{class:'selbar'},
+      h('span',{},'נבחרו '+ui.sel.size),
+      h('button',{class:'chip pri',onclick:()=>{
+        if(!ui.sel.size){ toast('לא נבחרו מוזמנים'); return; }
+        askGroup('העברת '+ui.sel.size+' מוזמנים לקבוצה','','העברה',async v=>{
+          const ids = [...ui.sel];
+          await Promise.all(ids.map(id=>{ const x = data.guests.find(q=>q.id===id); return x?save('guests',Object.assign({},x,{group:v})):null; }));
+          ui.gopen[v]=true; ui.sel=new Set(); toast('הועברו ל־'+v+' ✓');
+        });
+      }},'📁 העברה לקבוצה'),
+      h('button',{class:'chip',onclick:()=>{ ui.selMode=false; ui.sel=new Set(); render(); }},'ביטול')));
+  }
 }
 function renderCosts(root){
   const c = data.costs;
@@ -442,6 +525,8 @@ function renderDates(root){
 function render(){
   const root = $('#main'); root.replaceChildren();
   remindBanner(root);
+  syncGroupList();
+  $('#fab').style.display = (ui.tab==='guests' && ui.selMode) ? 'none' : '';
   ({guests:renderGuests,costs:renderCosts,venues:renderVenues,tasks:renderTasks,dates:renderDates})[ui.tab](root);
   $('#nav').replaceChildren(...TABS.map(([k,i,l])=>h('button',{class:ui.tab===k?'on':'',onclick:()=>{ui.tab=k;render();window.scrollTo(0,0);}},h('span',{class:'i'},i),l)));
   fireNotifications();
